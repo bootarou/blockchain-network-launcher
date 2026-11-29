@@ -604,10 +604,11 @@ export function networkPropertiesToConfig(
 
   // Detect catapult version from node server version
   // nodeInfo.version is a packed uint32: 0xMMmmPPBB → major.minor.patch.build
-  // e.g. 16777993 = 0x01000309 → 1.0.3.9 (V3), 16777990 = 0x01000306 → 1.0.3.6 (V2)
+  // e.g. 16777995 = 0x0100030B → 1.0.3.11, 16777993 = 0x01000309 → 1.0.3.9 (V3),
+  //      16777990 = 0x01000306 → 1.0.3.6 (V2)
   const serverVersion = Number(nodeInfo.version ?? 0);
   const patchBuild = serverVersion & 0xFFFF; // lower 16 bits = patch.build
-  // For mainnet/testnet, always use V3 as the official networks have upgraded.
+  // For mainnet/testnet, always use 1.0.3.11: both VRF fork heights are past there.
   // Official-ness comes from presetFromId (generation hash), NOT from ni: a custom
   // bootstrap network can reuse identifier 152 without being Symbol's testnet, and
   // such a network is free to run any catapult build.
@@ -615,12 +616,17 @@ export function networkPropertiesToConfig(
   // otherwise state/importance computations diverge and block sync stalls.
   // IMPORTANT: if nodeInfo.version is 0 (not returned / REST unavailable), serverVersion=0
   // and patchBuild=0, which would incorrectly detect V2.  We default to V3 in that case
-  // because 1.0.3.9 is the current standard and the older builds are legacy-only.
+  // because 1.0.3.9 is what an unknown custom network most likely runs; a node that
+  // reports its version picks the matching build below.
   const isOfficialNetwork = presetFromId === 'mainnet' || presetFromId === 'testnet';
-  const catapultVersion = (isOfficialNetwork || serverVersion === 0)
-    ? 'v3'
+  const catapultVersion = isOfficialNetwork
+    ? 'v311'
+    : serverVersion === 0
+      ? 'v3'
+    : patchBuild >= 0x030B
+      ? 'v311'                     // 1.0.3.11+
     : patchBuild >= 0x0309
-      ? 'v3'                       // 1.0.3.9+
+      ? 'v3'                       // 1.0.3.9 / 1.0.3.10
       : patchBuild >= 0x0307
         ? 'v37'                    // 1.0.3.7; 1.0.3.8 has no entry and falls back here
         : 'v2';                    // 1.0.3.6 and older

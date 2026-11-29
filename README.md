@@ -330,8 +330,8 @@ BNL は用途別のブランチで提供しています。`main` は公式 catap
 
 | インストーラーでの名前 | ブランチ | 既定の catapult イメージ | 内容 |
 |---|---|---|---|
-| 1) BNL client（既定） | `feat-empty-block-policy-cf` | `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp` | BNL 版 catapult（chainFinalizationHeight / emptyBlockPolicy / 公式 VRF 修正）。公式 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選択可 |
-| 2) Symbol official client | `main` | `symbolplatform/symbol-server:gcc-1.0.3.9` | 公式 catapult のみ。1.0.3.6 / 1.0.3.7 / 1.0.3.9 から選択 |
+| 1) BNL client（既定） | `feat-empty-block-policy-cf` | `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp` | BNL 版 catapult（chainFinalizationHeight / emptyBlockPolicy / 公式 VRF 修正）。公式 1.0.3.11 / 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選択可 |
+| 2) Symbol official client | `main` | `symbolplatform/symbol-server:gcc-1.0.3.11` | 公式 catapult のみ。1.0.3.6 / 1.0.3.7 / 1.0.3.9 / 1.0.3.11 から選択。mainnet / testnet は 1.0.3.11 |
 | 3) BNL Custom（開発者向け） | `feat-custom-catapult` | 同上（公式のまま） | 自前ビルドの catapult イメージを検証する土台 |
 | 4) BNL PQC（試験用） | `feat-empty-block-policy` | `nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-ebp` | PQC 版 + 空ブロック抑制。非公式・実験的な試験用で、mainnet / testnet には参加不可 |
 | （一覧には表示しない） | `feat-PQC-custom-catapult` | `nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl` | 耐量子計算機暗号（PQC）専用版（空ブロック抑制なし） |
@@ -354,7 +354,7 @@ main
 
 ### feat-empty-block-policy-cf
 
-`feat-custom-catapult` の子孫です。非 PQC の統合 BNL イメージ `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp` を既定で提供します。公式 catapult 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も引き続き選べます。
+`feat-custom-catapult` の子孫です。非 PQC の統合 BNL イメージ `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp` を既定で提供します。公式 catapult 1.0.3.11 / 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も引き続き選べます。
 
 | 機能 | 内容 |
 |---|---|

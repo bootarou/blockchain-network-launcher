@@ -88,7 +88,7 @@ function Read-BnlBranch {
     Write-Host '  1) BNL client                                  [branch: feat-empty-block-policy-cf]' -ForegroundColor Cyan
     Write-Host '     BNL 独自機能を追加した Catapult で動かす版です。' -ForegroundColor White
     Write-Host '     - Catapult : nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp (BNL 版 1.0.3.11)' -ForegroundColor DarkGray
-    Write-Host '                  公式 Catapult 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選べます' -ForegroundColor DarkGray
+    Write-Host '                  公式 Catapult 1.0.3.11 / 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選べます' -ForegroundColor DarkGray
     Write-Host '     - 追加機能 : chainFinalizationHeight (ブロック生成を停止するチェーンの高さ)' -ForegroundColor DarkGray
     Write-Host '                  emptyBlockPolicy (空ブロック抑制: トランザクションが無い間のブロック生成を抑える)' -ForegroundColor DarkGray
     Write-Host '                  公式 1.0.3.11 の VRF 修正と finalization 同期の修正' -ForegroundColor DarkGray
@@ -98,13 +98,13 @@ function Read-BnlBranch {
     Write-Host ''
     Write-Host '  2) Symbol official client                      [branch: main]' -ForegroundColor Cyan
     Write-Host '     Symbol 公式の Catapult をそのまま使う標準版です。' -ForegroundColor White
-    Write-Host '     - Catapult : symbolplatform/symbol-server 1.0.3.9 / 1.0.3.7 / 1.0.3.6 (公式)' -ForegroundColor DarkGray
+    Write-Host '     - Catapult : symbolplatform/symbol-server 1.0.3.11 / 1.0.3.9 / 1.0.3.7 / 1.0.3.6 (公式)' -ForegroundColor DarkGray
     Write-Host '     - 追加機能 : なし (BNL 独自の機能は含みません)' -ForegroundColor DarkGray
     Write-Host '     - 用途     : 公式ノードと同じ構成で、Symbol mainnet / testnet や独自ネットワークを動かす' -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '  3) BNL Custom (開発者向け / for developers)     [branch: feat-custom-catapult]' -ForegroundColor Cyan
     Write-Host '     自分でビルドした Catapult イメージを試すための版です。通常は選ばないでください。' -ForegroundColor White
-    Write-Host '     - Catapult : 既定は公式 1.0.3.9。.env の CUSTOM_SERVER_IMAGE で任意のイメージを追加' -ForegroundColor DarkGray
+    Write-Host '     - Catapult : 既定は公式 1.0.3.11。.env の CUSTOM_SERVER_IMAGE で任意のイメージを追加' -ForegroundColor DarkGray
     Write-Host '     - 追加設定 : .env の CUSTOM_CONFIG_PATCHES で任意の config プロパティを追加' -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '  4) BNL PQC (試験用 / for testing)               [branch: feat-empty-block-policy]' -ForegroundColor Cyan

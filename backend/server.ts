@@ -2657,6 +2657,23 @@ function patchMustacheTemplates(version: CatapultVersionDef, basePreset?: string
   const patches = version.configPatches;
 
   const templateDirs = resolveBootstrapTemplateDirs();
+
+  // The templates are shared by every version. Keys inserted for 1.0.3.11
+  // would make nemgen of an older version reject the config, so strip them.
+  if (!versionHasVrfForkHeights(version)) {
+    for (const templateDir of templateDirs) {
+      const templatePath = path.join(templateDir, 'config-network.properties.mustache');
+      if (!fs.existsSync(templatePath)) continue;
+      const before = fs.readFileSync(templatePath, 'utf-8');
+      let content = before;
+      for (const key of VRF_FORK_HEIGHT_KEYS)
+        content = content.replace(new RegExp(`^\\s*${key}\\s*=.*\\r?\\n?`, 'gm'), '');
+      if (content !== before) {
+        fs.writeFileSync(templatePath, content, 'utf-8');
+        broadcastLog(`[Pre-Patch] Removed 1.0.3.11 VRF fork heights from ${templateDir}/config-network.properties.mustache\n`);
+      }
+    }
+  }
   broadcastLog(`[Pre-Patch] Version: ${version.id}, patches: ${patches.length}, template dirs: ${templateDirs.length}\n`);
 
   let templatesFound = 0;
@@ -2918,6 +2935,11 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
         file: 'config-node.properties',
         keys: ['nodeEqualityStrategy'],
       },
+      {
+        // 1.0.3.11 fork heights; 1.0.3.9 counts [fork_heights] keys strictly.
+        file: 'config-network.properties',
+        keys: ['strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'],
+      },
     ],
   },
   {
@@ -2948,7 +2970,7 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
     removeProps: [
       {
         file: 'config-network.properties',
-        keys: ['uniqueAggregateTransactionHash'],
+        keys: ['uniqueAggregateTransactionHash', 'strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'],
       },
       {
         file: 'config-node.properties',
@@ -2971,6 +2993,7 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
           'totalVotingBalance', 'treasuryReissuanceEpoch',
           'uniqueAggregateTransactionHash',
           'skipSecretLockUniquenessChecks', 'skipSecretLockExpirations', 'forceSecretLockExpirations',
+          'strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck',
         ],
       },
       {
@@ -2979,10 +3002,129 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
       },
     ],
   },
+  {
+    id: 'v311',
+    serverImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
+    // Same layout as 1.0.3.9: /usr/catapult/deps is on LD_LIBRARY_PATH but
+    // ships no openssl.cnf, so it needs the cnf symlink.
+    needsOpenSslPatch: true,
+    configPatches: [
+      {
+        file: 'config-node.properties',
+        section: '[cache_database]',
+        props: { maxLogFiles: '100', maxLogFileSize: '25MB' },
+      },
+      {
+        file: 'config-network.properties',
+        section: '[fork_heights]',
+        props: {
+          skipSecretLockUniquenessChecks: '',
+          skipSecretLockExpirations: '',
+          forceSecretLockExpirations: '',
+          uniqueAggregateTransactionHash: '0',
+          // Template default so nemgen can load the config for a new private
+          // network. applyVrfForkHeights() sets the real per-network value.
+          strictVrfPublicKeyCheck: '1',
+          vrfGammaSubgroupCheck: '1',
+        },
+      },
+    ],
+    removeProps: [
+      {
+        file: 'config-node.properties',
+        keys: ['nodeEqualityStrategy'],
+      },
+    ],
+  },
 ];
 
-/** Resolve which version def to use from the custom-preset YAML */
-function resolveVersion(): CatapultVersionDef {
+// Catapult 1.0.3.11 added two [fork_heights] keys. Its config loader counts the
+// keys strictly, so 1.0.3.11 refuses to start without them and every older
+// image (1.0.3.6 / 1.0.3.7 / 1.0.3.9) refuses to start with them.
+const VRF_FORK_HEIGHT_KEYS = ['strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'];
+
+/** True when the version's binary requires the VRF fork-height keys. */
+function versionHasVrfForkHeights(version: CatapultVersionDef): boolean {
+  return version.configPatches.some(p => p.file === 'config-network.properties'
+    && VRF_FORK_HEIGHT_KEYS.every(k => k in p.props));
+}
+
+/** VRF fork heights: official values on mainnet/testnet, 1 on private networks. */
+function vrfForkHeights(basePreset = ''): Record<string, string> {
+  if (basePreset === 'mainnet') return { strictVrfPublicKeyCheck: "5'952'255", vrfGammaSubgroupCheck: "5'967'570" };
+  if (basePreset === 'testnet') return { strictVrfPublicKeyCheck: "3'888'648", vrfGammaSubgroupCheck: "3'904'683" };
+  return { strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' };
+}
+
+/**
+ * Set the VRF fork heights in every generated config-network.properties
+ * (both node roles and the REST gateway copy) to the value of this network,
+ * or remove them when the version predates 1.0.3.11. The values are fixed per
+ * network, so they are always overwritten: a leftover template default must
+ * never reach mainnet/testnet, and an official height must never reach a
+ * private network.
+ */
+function applyVrfForkHeights(targetDir: string, version: CatapultVersionDef, basePreset = ''): void {
+  const files: string[] = [];
+  const nodesDir = path.join(targetDir, 'nodes');
+  if (fs.existsSync(nodesDir)) for (const node of fs.readdirSync(nodesDir))
+    for (const role of ['server-config', 'broker-config'])
+      files.push(path.join(nodesDir, node, role, 'resources', 'config-network.properties'));
+  const gatewaysDir = path.join(targetDir, 'gateways');
+  if (fs.existsSync(gatewaysDir)) for (const gw of fs.readdirSync(gatewaysDir))
+    files.push(path.join(gatewaysDir, gw, 'api-node-config', 'config-network.properties'));
+  const wanted = versionHasVrfForkHeights(version) ? vrfForkHeights(basePreset) : null;
+  for (const file of files) {
+    if (!fs.existsSync(file)) continue;
+    const before = fs.readFileSync(file, 'utf-8');
+    let content = before;
+    if (wanted) {
+      for (const [key, value] of Object.entries(wanted))
+        content = upsertIniSectionProperty(content, '[fork_heights]', key, value).content;
+    } else {
+      for (const key of VRF_FORK_HEIGHT_KEYS)
+        content = content.replace(new RegExp(`^\\s*${key}\\s*=.*\\r?\\n?`, 'gm'), '');
+    }
+    if (content !== before) {
+      fs.writeFileSync(file, content, 'utf-8');
+      broadcastLog(`[VRF] ${path.relative(targetDir, file)}: ${wanted
+        ? Object.entries(wanted).map(([k, v]) => `${k}=${v}`).join(', ') : 'removed VRF fork heights'}\n`);
+    }
+  }
+}
+
+/**
+ * Resolve the version for this start. On mainnet/testnet both VRF forks are
+ * past, so a node still set to official 1.0.3.9 moves to 1.0.3.11 (same data
+ * format; this is the official upgrade path). The preset and ui-meta are
+ * updated so the image, the UI and later starts agree.
+ */
+function resolveVersion(basePreset = ''): CatapultVersionDef {
+  const version = resolveVersionInner();
+  if ((basePreset !== 'mainnet' && basePreset !== 'testnet') || version.id !== 'v3') return version;
+  const upgraded = CATAPULT_VERSIONS.find(v => v.id === 'v311')!;
+  broadcastLog(`[resolveVersion] ${basePreset}: catapult 1.0.3.9 lacks the VRF fixes active on this network — using ${upgraded.serverImage}\n`);
+  try {
+    if (fs.existsSync(PRESET_PATH)) {
+      const doc = yaml.load(fs.readFileSync(PRESET_PATH, 'utf-8')) as Record<string, unknown>;
+      for (const key of ['symbolServerImage', 'symbolServerToolsImage'])
+        if (key in doc) doc[key] = upgraded.serverImage;
+      fs.writeFileSync(PRESET_PATH, yaml.dump(doc, { lineWidth: 120, noRefs: true }), 'utf-8');
+    }
+    if (fs.existsSync(UI_META_PATH)) {
+      const meta = parseJsonFile(UI_META_PATH);
+      meta.catapultVersion = upgraded.id;
+      for (const key of ['symbolServerImage', 'symbolServerToolsImage'])
+        if (key in meta) meta[key] = upgraded.serverImage;
+      fs.writeFileSync(UI_META_PATH, JSON.stringify(meta, null, 2), 'utf-8');
+    }
+  } catch (e: any) {
+    broadcastLog(`[resolveVersion] ⚠️  Could not record the 1.0.3.11 upgrade: ${e.message}\n`);
+  }
+  return upgraded;
+}
+
+function resolveVersionInner(): CatapultVersionDef {
   // Primary: use symbolServerImage from the saved custom-preset.yml.
   // This is always accurate — it is set from the actual image tag chosen
   // during Join or Config, and does not depend on nodeInfo.version parsing.
@@ -4947,6 +5089,7 @@ function getOfficialForkHeightsFallback(basePreset: string): Record<string, stri
   if (basePreset === 'testnet') {
     return {
       uniqueAggregateTransactionHash: "2'742'000",
+      ...vrfForkHeights('testnet'),
     };
   }
   if (basePreset === 'mainnet') {
@@ -4958,6 +5101,7 @@ function getOfficialForkHeightsFallback(basePreset: string): Record<string, stri
       skipSecretLockExpirations: "3'197'860, 3'197'866",
       forceSecretLockExpirations: "3'197'458, 3'197'781",
       uniqueAggregateTransactionHash: "4'759'100",
+      ...vrfForkHeights('mainnet'),
     };
   }
   return {};
@@ -8086,8 +8230,9 @@ app.post('/api/commands/start', async (req, res) => {
         patchLocalNetworks(TARGET_DIR);
 
         sanitizeGeneratedIniFiles(TARGET_DIR);
-        const restartVersion = resolveVersion();
+        const restartVersion = resolveVersion(basePreset);
         hardenGeneratedConfigs(TARGET_DIR, restartVersion);
+        applyVrfForkHeights(TARGET_DIR, restartVersion, basePreset);
         validateGeneratedConfigsOrThrow(TARGET_DIR, restartVersion);
 
         // 3f. Ensure the locally-built patched server image exists.
@@ -8244,7 +8389,7 @@ app.post('/api/commands/start', async (req, res) => {
       }
 
       // Step 0: Resolve catapult version
-      const version = resolveVersion();
+      const version = resolveVersion(basePreset);
       broadcastLog(`[System] Catapult version: ${version.id} (${version.serverImage})\n`);
 
       // Step 0b: Build patched image BEFORE config
@@ -8600,6 +8745,7 @@ app.post('/api/commands/start', async (req, res) => {
       // missing/empty required properties.
       broadcastLog('[System] Step 3d/6 – Hardening generated config invariants...\n');
       hardenGeneratedConfigs(TARGET_DIR, version);
+      applyVrfForkHeights(TARGET_DIR, version, basePreset);
       validateGeneratedConfigsOrThrow(TARGET_DIR, version);
 
       // Step 4: symbol-bootstrap compose (generates docker-compose.yml)
@@ -8618,6 +8764,8 @@ app.post('/api/commands/start', async (req, res) => {
       patchStopGracePeriod(TARGET_DIR);
       patchRestJsonApiNodeHost(TARGET_DIR);
       patchRestJsonCompat(TARGET_DIR);
+      // compose regenerates the REST gateway's config-network.properties copy.
+      applyVrfForkHeights(TARGET_DIR, version, basePreset);
       patchDockerHostMode(TARGET_DIR);
 
       // Step 4c: Overwrite peer files if joining an existing network

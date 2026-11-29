@@ -209,3 +209,98 @@ test('REST runs 2.5.2 by default and official networks keep the selected REST im
   for (const call of ['patchRestJsonApiNodeHost(TARGET_DIR);\n      patchRestJsonCompat(TARGET_DIR);', 'patchRestJsonCompat(TARGET_DIR);\n'])
     assert.ok(serverSource.includes(call));
 });
+
+const VRF_KEYS = ['strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'];
+function vrfFunctions(globals = {}) {
+  const names = ['versionHasVrfForkHeights', 'vrfForkHeights', 'applyVrfForkHeights', 'upsertIniSectionProperty'];
+  return evaluate(names.map(n => 'export ' + serverFunction(n)).join('\n'),
+    { fs, path, VRF_FORK_HEIGHT_KEYS: VRF_KEYS, broadcastLog() {}, ...globals });
+}
+const v311 = { id: 'v311', configPatches: [{ file: 'config-network.properties', section: '[fork_heights]', props: { uniqueAggregateTransactionHash: '0', strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' } }] };
+const v3 = { id: 'v3', configPatches: [{ file: 'config-network.properties', section: '[fork_heights]', props: { uniqueAggregateTransactionHash: '0' } }] };
+
+test('only 1.0.3.11 carries the VRF fork heights, with official values on public networks', () => {
+  const { versionHasVrfForkHeights, vrfForkHeights } = vrfFunctions();
+  assert.equal(versionHasVrfForkHeights(v311), true);
+  assert.equal(versionHasVrfForkHeights(v3), false);
+  assert.deepEqual({ ...vrfForkHeights('mainnet') }, { strictVrfPublicKeyCheck: "5'952'255", vrfGammaSubgroupCheck: "5'967'570" });
+  assert.deepEqual({ ...vrfForkHeights('testnet') }, { strictVrfPublicKeyCheck: "3'888'648", vrfGammaSubgroupCheck: "3'904'683" });
+  assert.deepEqual({ ...vrfForkHeights('bootstrap') }, { strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' });
+  for (const id of ["id: 'v3'", "id: 'v37'", "id: 'v2'"]) {
+    const block = serverSource.slice(serverSource.indexOf(id), serverSource.indexOf('],\n  },', serverSource.indexOf(id)));
+    for (const key of VRF_KEYS) assert.ok(block.includes(`'${key}'`), `${id} must remove ${key}`);
+  }
+  const fallback = evaluate('export ' + serverFunction('getOfficialForkHeightsFallback'), { vrfForkHeights }).getOfficialForkHeightsFallback;
+  assert.equal(fallback('mainnet').strictVrfPublicKeyCheck, "5'952'255");
+  assert.equal(fallback('testnet').vrfGammaSubgroupCheck, "3'904'683");
+});
+
+test('VRF fork heights are forced per network in node and REST configs, and removed for older versions', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-vrf-'));
+  try {
+    const files = ['nodes/api-node-0/server-config/resources', 'nodes/api-node-0/broker-config/resources', 'gateways/rest-gateway/api-node-config']
+      .map(d => path.join(root, d, 'config-network.properties'));
+    // A template default (1) left in a mainnet config must become the official height.
+    const original = "[chain]\na = 1\n\n[fork_heights]\nuniqueAggregateTransactionHash = 4'759'100\nstrictVrfPublicKeyCheck = 1\n\n[plugin:x]\nb = 2\n";
+    for (const f of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, original); }
+    const { applyVrfForkHeights } = vrfFunctions();
+    applyVrfForkHeights(root, v311, 'mainnet');
+    for (const f of files) {
+      const text = fs.readFileSync(f, 'utf8');
+      const forks = text.slice(text.indexOf('[fork_heights]'), text.indexOf('[plugin:x]'));
+      assert.match(forks, /^strictVrfPublicKeyCheck = 5'952'255$/m);
+      assert.match(forks, /^vrfGammaSubgroupCheck = 5'967'570$/m);
+      assert.match(forks, /^uniqueAggregateTransactionHash = 4'759'100$/m);
+    }
+    applyVrfForkHeights(root, v311, 'bootstrap');
+    for (const f of files) assert.match(fs.readFileSync(f, 'utf8'), /^strictVrfPublicKeyCheck = 1$/m);
+    applyVrfForkHeights(root, v3, 'mainnet');
+    for (const f of files) {
+      const text = fs.readFileSync(f, 'utf8');
+      assert.doesNotMatch(text, /vrf/i);
+      assert.match(text, /^b = 2$/m);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('mainnet/testnet nodes on 1.0.3.9 move to 1.0.3.11 and record it; custom networks keep their version', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-upgrade-'));
+  const yaml = require('js-yaml');
+  try {
+    const presetPath = path.join(root, 'custom-preset.yml');
+    const metaPath = path.join(root, 'ui-meta.json');
+    const versions = [{ id: 'v3', serverImage: 'symbolplatform/symbol-server:gcc-1.0.3.9' }, { id: 'v311', serverImage: 'symbolplatform/symbol-server:gcc-1.0.3.11' }];
+    const funcs = evaluate('export ' + serverFunction('resolveVersion') + '\nexport ' + serverFunction('resolveVersionInner'), {
+      fs, yaml, PRESET_PATH: presetPath, UI_META_PATH: metaPath, CATAPULT_VERSIONS: versions, broadcastLog() {},
+      parseJsonFile: f => JSON.parse(fs.readFileSync(f, 'utf8')),
+    });
+    const reset = () => {
+      fs.writeFileSync(presetPath, yaml.dump({ symbolServerImage: 'symbol-server-patched:gcc-1.0.3.9', symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9' }));
+      fs.writeFileSync(metaPath, JSON.stringify({ catapultVersion: 'v3', symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9' }));
+    };
+    reset();
+    assert.equal(funcs.resolveVersion('bootstrap').id, 'v3');
+    assert.equal(funcs.resolveVersion().id, 'v3');
+    for (const preset of ['mainnet', 'testnet']) {
+      reset();
+      assert.equal(funcs.resolveVersion(preset).id, 'v311');
+      assert.deepEqual(yaml.load(fs.readFileSync(presetPath, 'utf8')),
+        { symbolServerImage: versions[1].serverImage, symbolServerToolsImage: versions[1].serverImage });
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      assert.equal(meta.catapultVersion, 'v311');
+      assert.equal(meta.symbolServerImage, versions[1].serverImage);
+      // Later starts resolve 1.0.3.11 straight from the preset.
+      assert.equal(funcs.resolveVersionInner().id, 'v311');
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('both start paths force the VRF heights after hardening and older versions strip them from templates', () => {
+  assert.ok(serverSource.includes('hardenGeneratedConfigs(TARGET_DIR, restartVersion);\n        applyVrfForkHeights(TARGET_DIR, restartVersion, basePreset);'));
+  assert.ok(serverSource.includes('hardenGeneratedConfigs(TARGET_DIR, version);\n      applyVrfForkHeights(TARGET_DIR, version, basePreset);'));
+  assert.ok(serverSource.includes('const restartVersion = resolveVersion(basePreset);'));
+  assert.ok(serverSource.includes('const version = resolveVersion(basePreset);'));
+  assert.ok(serverFunction('patchMustacheTemplates').includes('if (!versionHasVrfForkHeights(version))'));
+  const frontend = fs.readFileSync(path.join(__dirname, '../frontend/src/constants.ts'), 'utf8');
+  assert.equal((frontend.match(/catapultVersion: 'v311'/g) ?? []).length, 3);
+});

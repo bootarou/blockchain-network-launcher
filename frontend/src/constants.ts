@@ -28,9 +28,37 @@ export interface CatapultVersionPreset {
 
 export const CATAPULT_VERSIONS: CatapultVersionPreset[] = [
   {
+    id: 'v311',
+    label: 'Catapult 1.0.3.11 (VRF fixes)',
+    description: 'Current official version. Required on mainnet/testnet, where the VRF fork heights are past. Adds strictVrfPublicKeyCheck / vrfGammaSubgroupCheck (1 on custom networks).',
+    symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
+    symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
+    symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
+    needsOpenSslPatch: true,
+    configPatches: [
+      {
+        file: 'config-node.properties',
+        section: '[cache_database]',
+        props: { maxLogFiles: '100', maxLogFileSize: '25MB' },
+      },
+      {
+        file: 'config-network.properties',
+        section: '[fork_heights]',
+        props: {
+          skipSecretLockUniquenessChecks: '',
+          skipSecretLockExpirations: '',
+          forceSecretLockExpirations: '',
+          uniqueAggregateTransactionHash: '0',
+          strictVrfPublicKeyCheck: '1',
+          vrfGammaSubgroupCheck: '1',
+        },
+      },
+    ],
+  },
+  {
     id: 'v3',
     label: 'V3 — Catapult 1.0.3.9 (Aggregate V3)',
-    description: 'Latest version with Aggregate V3 support.',
+    description: 'For custom networks still running 1.0.3.9. Lacks the 1.0.3.11 VRF fixes; mainnet/testnet nodes are moved to 1.0.3.11 automatically.',
     symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
     symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
     symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
@@ -738,10 +766,10 @@ export const isPublicNetworkPreset = (preset: string): boolean =>
 
 export const PRESET_OVERRIDES: Record<string, Partial<PresetConfig>> = {
   mainnet: {
-    catapultVersion: 'v3',
-    symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
+    catapultVersion: 'v311',
+    symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
     symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
-    symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
+    symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
     networkType: 'mainnet', networkIdentifier: 104, networkName: 'mainnet', friendlyName: 'mainnet',
     nemesisGenerationHashSeed: '57F7DA205008026C776CB6AED843393F04CD458E0AA2D9F1D5F31A402072B2D6',
     epochAdjustment: '1615853185s',
@@ -760,10 +788,10 @@ export const PRESET_OVERRIDES: Record<string, Partial<PresetConfig>> = {
     namespaceGracePeriodDuration: '30d', lockedFundsPerAggregate: "10'000'000", maxMessageSize: 1024,
   },
   testnet: {
-    catapultVersion: 'v3',
-    symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
+    catapultVersion: 'v311',
+    symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
     symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
-    symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
+    symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
     networkType: 'testnet', networkIdentifier: 152, networkName: 'testnet', friendlyName: 'testnet',
     nemesisGenerationHashSeed: '49D6E1CE276A85B70EAFE52349AACCA389302E7A9754BCF1221E79494FC665A4',
     epochAdjustment: '1667250467s',
@@ -811,7 +839,7 @@ export const PRESET_OVERRIDES: Record<string, Partial<PresetConfig>> = {
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_PRESET: PresetConfig = {
-  catapultVersion: 'v3', preset: 'bootstrap', assembly: 'dual',
+  catapultVersion: 'v311', preset: 'bootstrap', assembly: 'dual',
   networkType: 'privateTest', networkIdentifier: 168,
   networkName: 'custom-symbol-network', friendlyName: 'custom-network',
   sourceNodeUrl: '', nemesisGenerationHashSeed: '', nemesisSignerPublicKey: '',
@@ -824,9 +852,9 @@ export const DEFAULT_PRESET: PresetConfig = {
   nodeCertificateExpirationInDays: 375,
   certificateExpirationWarningInDays: 30,
 
-  symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
+  symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
   symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
-  symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
+  symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
   symbolExplorerImage: 'symbolplatform/symbol-explorer:1.2.1',
   symbolFaucetImage: 'symbolplatform/symbol-faucet:1.0.1',
   symbolAgentImage: 'symbolplatform/symbol-agent:1.1.1',
