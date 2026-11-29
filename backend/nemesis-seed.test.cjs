@@ -517,3 +517,42 @@ test('the REST image is applied on mainnet/testnet, where the preset has no serv
     assert.match(fs.readFileSync(compose, 'utf8'), /symbol-rest:2\.5\.2/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('joining a BNL network by URL picks the BNL image whatever version the node reports', () => {
+  const versions = [
+    { id: 'v311', symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.11' },
+    { id: 'v3', symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9' },
+    { id: 'custom', symbolServerImage: BNL_1011 },
+  ];
+  const constants = { DEFAULT_PRESET: {}, CATAPULT_VERSIONS: versions, DEFAULT_BNL_SERVER_IMAGE: BNL_1011,
+    OFFICIAL_MAINNET_GENERATION_HASH: 'MAIN', OFFICIAL_TESTNET_GENERATION_HASH: 'TEST' };
+  const source = fs.readFileSync(path.join(__dirname, '../frontend/src/lib/utils.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const mod = {};
+  vm.runInNewContext(compiled, { exports: mod, Buffer, console,
+    require: id => id === '../constants' ? constants : id === 'clsx' ? { clsx: () => '' } : { twMerge: () => '' } });
+  const { networkPropertiesToConfig, bnlVersionForChain } = mod;
+  const join = (chain, version, genHash = 'ABC') => networkPropertiesToConfig(
+    { network: { identifier: 'testnet', generationHashSeed: genHash }, chain, plugins: {} },
+    { version, networkIdentifier: 152, networkGenerationHashSeed: genHash }, []);
+  const bnlChain = { chainFinalizationHeight: '0', emptyBlockPolicy: 'heartbeat', emptyBlockHeartbeatInterval: '120s' };
+  // BNL 1.0.3.11-cf1-ebp reports 1.0.3.9 today and 1.0.3.11 after the version bump.
+  for (const version of [16777993, 16777995, 0]) {
+    const cfg = join(bnlChain, version);
+    assert.equal(cfg.catapultVersion, 'custom');
+    assert.equal(cfg.symbolServerImage, BNL_1011);
+    assert.equal(cfg.emptyBlockPolicy, 'heartbeat');
+    assert.equal(cfg.emptyBlockHeartbeatInterval, '120s');
+    assert.equal(cfg.chainFinalizationHeight, '0');
+  }
+  // Official builds keep version-based detection, and official networks never pick BNL.
+  assert.equal(join({}, 16777995).catapultVersion, 'v311');
+  assert.equal(join({}, 16777993).catapultVersion, 'v3');
+  assert.equal(join({}, 16777993).emptyBlockPolicy, undefined);
+  assert.equal(join(bnlChain, 16777993, 'MAIN').catapultVersion, 'v311');
+  // emptyBlockPolicy requires an -ebp image; without a BNL choice, fall back to version detection.
+  versions[2] = { id: 'custom', symbolServerImage: 'nftdrive/bnl-catapult-server:1.0.3.9-cf1' };
+  assert.equal(bnlVersionForChain(bnlChain), undefined);
+  assert.equal(bnlVersionForChain({ chainFinalizationHeight: '0' }).id, 'custom');
+  assert.equal(join(bnlChain, 16777993).catapultVersion, 'v3');
+});

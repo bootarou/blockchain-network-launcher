@@ -1,9 +1,10 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import type { PresetConfig } from '../constants';
+import type { CatapultVersionPreset, PresetConfig } from '../constants';
 import {
   DEFAULT_PRESET,
   CATAPULT_VERSIONS,
+  DEFAULT_BNL_SERVER_IMAGE,
   OFFICIAL_MAINNET_GENERATION_HASH,
   OFFICIAL_TESTNET_GENERATION_HASH,
 } from '../constants';
@@ -560,6 +561,22 @@ function restVal(v: unknown): unknown {
  * Map a Symbol REST API response ({networkProperties, nodeInfo, peers})
  * into a partial PresetConfig that can be merged with defaults.
  */
+/** BNL [chain] keys a source network may expose; the joiner must use the same values. */
+const BNL_CHAIN_KEYS = ['chainFinalizationHeight', 'emptyBlockPolicy', 'emptyBlockHeartbeatInterval'] as const;
+
+/**
+ * The BNL version to join a network with, or undefined when the network is not
+ * BNL (no chainFinalizationHeight in [chain]) or no BNL image is offered.
+ * emptyBlockPolicy needs an -ebp image; the default BNL image is preferred.
+ */
+export function bnlVersionForChain(chain: Record<string, unknown>): CatapultVersionPreset | undefined {
+  if (chain.chainFinalizationHeight === undefined) return undefined;
+  const custom = CATAPULT_VERSIONS.filter(v => v.id.startsWith('custom'));
+  const ebp = (v: CatapultVersionPreset) => /bnl-catapult-server:\S*-ebp(?:-fpg)?$/.test(v.symbolServerImage);
+  const wanted = chain.emptyBlockPolicy !== undefined ? custom.filter(ebp) : custom;
+  return wanted.find(v => v.symbolServerImage === DEFAULT_BNL_SERVER_IMAGE) ?? wanted[0];
+}
+
 export function networkPropertiesToConfig(
   networkProperties: Record<string, unknown>,
   nodeInfo: Record<string, unknown>,
@@ -631,13 +648,20 @@ export function networkPropertiesToConfig(
         ? 'v37'                    // 1.0.3.7; 1.0.3.8 has no entry and falls back here
         : 'v2';                    // 1.0.3.6 and older
 
+  // A BNL network exposes its BNL [chain] keys via /network/properties. The
+  // reported server version cannot tell BNL from official builds (BNL images
+  // report the catapult version they are based on), so join with the BNL image
+  // instead: an official binary rejects the BNL keys, and a BNL node needs them.
+  const bnlVersion = !isOfficialNetwork ? bnlVersionForChain(chain) : undefined;
+
   // Import CATAPULT_VERSIONS to set correct Docker images
-  const versionPreset = CATAPULT_VERSIONS.find(v => v.id === catapultVersion) ?? CATAPULT_VERSIONS[0];
+  const versionPreset = bnlVersion
+    ?? CATAPULT_VERSIONS.find(v => v.id === catapultVersion) ?? CATAPULT_VERSIONS[0];
 
   const partial: Record<string, unknown> = {
     preset: presetFromId,
     assembly: 'dual',
-    catapultVersion,
+    catapultVersion: versionPreset.id,
     symbolServerImage: versionPreset.symbolServerImage,
     symbolRestImage: versionPreset.symbolRestImage,
     symbolServerToolsImage: versionPreset.symbolServerToolsImage,
@@ -876,6 +900,14 @@ export function networkPropertiesToConfig(
   // Strip undefined values
   for (const k of Object.keys(partial)) {
     if (partial[k] === undefined) delete partial[k];
+  }
+
+  // Carry the source's BNL [chain] values (consensus settings shared by the
+  // whole network) into the form, so they are saved as the custom values.
+  if (bnlVersion) {
+    for (const key of BNL_CHAIN_KEYS) {
+      if (chain[key] !== undefined && String(chain[key]).trim() !== '') partial[key] = String(chain[key]).trim();
+    }
   }
 
   return partial as Partial<PresetConfig>;
