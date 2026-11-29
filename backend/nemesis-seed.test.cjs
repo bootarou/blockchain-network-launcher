@@ -497,3 +497,23 @@ test('BNL 1.0.3.11 takes the 1.0.3.11 template patches so nemgen can create a ne
   const frontend = fs.readFileSync(path.join(__dirname, '../frontend/src/constants.ts'), 'utf8');
   assert.equal((frontend.match(/catapultVersion: 'v311'/g) ?? []).length, 3);
 });
+
+test('the REST image is applied on mainnet/testnet, where the preset has no server image', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-rest-image-'));
+  const yaml = require('js-yaml');
+  try {
+    const presetPath = path.join(root, 'custom-preset.yml');
+    fs.mkdirSync(path.join(root, 'docker'));
+    const compose = path.join(root, 'docker/docker-compose.yml');
+    const original = 'services:\n  node:\n    image: symbol-server-patched:gcc-1.0.3.11\n  rest-gateway:\n    image: symbolplatform/symbol-rest:2.4.3\n';
+    fs.writeFileSync(compose, original);
+    fs.writeFileSync(presetPath, yaml.dump({ symbolRestImage: 'symbolplatform/symbol-rest:2.5.2' }));
+    const { forceCorrectDockerComposeImages } = evaluate('export ' + serverFunction('forceCorrectDockerComposeImages'),
+      { fs, path, yaml, PRESET_PATH: presetPath, broadcastLog() {} });
+    forceCorrectDockerComposeImages(root);
+    assert.equal(fs.readFileSync(compose, 'utf8'), original.replace('symbol-rest:2.4.3', 'symbol-rest:2.5.2'));
+    fs.writeFileSync(presetPath, yaml.dump({}));
+    forceCorrectDockerComposeImages(root);
+    assert.match(fs.readFileSync(compose, 'utf8'), /symbol-rest:2\.5\.2/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

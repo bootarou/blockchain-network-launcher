@@ -3823,7 +3823,24 @@ function forceCorrectDockerComposeImages(targetDir: string) {
   }
 
   if (!desiredServer) {
+    // mainnet/testnet strip symbolServerImage from the preset (the version
+    // decides the server image) but keep symbolRestImage, and bootstrap runs
+    // without the custom preset there — so the REST image is only applied here.
+    // The rest of this function (server image, service renames) is skipped.
     broadcastLog('[Patch] No symbolServerImage in custom-preset.yml\n');
+    if (desiredRest) {
+      try {
+        const before = fs.readFileSync(composePath, 'utf-8');
+        const after = before.replace(/image:\s*(symbolplatform\/symbol-rest:[^\s]+)/g, (match, oldRest: string) => {
+          if (oldRest === desiredRest) return match;
+          broadcastLog(`[Patch] docker-compose.yml: ${oldRest} → ${desiredRest}\n`);
+          return `image: ${desiredRest}`;
+        });
+        if (after !== before) fs.writeFileSync(composePath, after, 'utf-8');
+      } catch (e: any) {
+        broadcastLog(`[Patch] Warning: could not set the REST image: ${e.message}\n`);
+      }
+    }
     return;
   }
 
