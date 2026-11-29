@@ -169,3 +169,43 @@ test('REST reconstruction writes identical valid seed and runtime files without 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('rest.json gains the REST 2.5 keys while keeping the 2.4 throttling settings', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-rest-json-'));
+  try {
+    const files = ['gateways/rest-gateway/rest.json', 'gateways/rest-gateway/userconfig/resources/rest.json'].map(f => path.join(root, f));
+    const original = { port: 3000, extensions: ['aggregate'], websocket: { mq: { host: 'broker', monitorInterval: 500 } }, throttling: { burst: 80, rate: 60 } };
+    for (const f of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(original)); }
+    const logs = [];
+    const { patchRestJsonCompat } = evaluate('export ' + serverFunction('patchRestJsonCompat'), { fs, path, broadcastLog: m => logs.push(m) });
+    patchRestJsonCompat(root);
+    for (const f of files) {
+      const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+      assert.deepEqual(c.routeExtensions, []);
+      assert.deepEqual(c.throttling, { burst: 80, rate: 60, max: 60, timeWindow: 1000 });
+      assert.equal(c.trustProxy, false);
+      assert.deepEqual(c.extensions, ['aggregate']);
+      assert.equal(c.websocket.mq.monitorInterval, 500);
+    }
+    assert.equal(logs.length, 2);
+    // Idempotent, and existing 2.5 values (e.g. from a newer bootstrap) win.
+    patchRestJsonCompat(root);
+    assert.equal(logs.length, 2);
+    fs.writeFileSync(files[0], JSON.stringify({ routeExtensions: ['symbolRosetta'], throttling: { max: 20, timeWindow: 500 }, trustProxy: true }));
+    patchRestJsonCompat(root);
+    assert.deepEqual(JSON.parse(fs.readFileSync(files[0], 'utf8')),
+      { routeExtensions: ['symbolRosetta'], throttling: { burst: 80, rate: 60, max: 20, timeWindow: 500 }, trustProxy: true });
+    fs.writeFileSync(files[1], '{broken');
+    patchRestJsonCompat(root);
+    assert.match(logs.at(-1), /compatibility patch failed/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('REST runs 2.5.2 by default and official networks keep the selected REST image', () => {
+  const frontend = fs.readFileSync(path.join(__dirname, '../frontend/src/constants.ts'), 'utf8');
+  assert.equal((frontend.match(/symbol-rest:2\.4\.4/g) ?? []).length, 0);
+  assert.ok((frontend.match(/symbolRestImage: 'symbolplatform\/symbol-rest:2\.5\.2'/g) ?? []).length >= 5);
+  assert.ok(serverSource.includes("const IMAGE_KEYS = ['symbolServerImage', 'symbolServerToolsImage'] as const;"));
+  for (const call of ['patchRestJsonApiNodeHost(TARGET_DIR);\n      patchRestJsonCompat(TARGET_DIR);', 'patchRestJsonCompat(TARGET_DIR);\n'])
+    assert.ok(serverSource.includes(call));
+});
