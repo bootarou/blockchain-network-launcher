@@ -330,8 +330,8 @@ BNL は用途別のブランチで提供しています。`main` は公式 catap
 
 | インストーラーでの名前 | ブランチ | 既定の catapult イメージ | 内容 |
 |---|---|---|---|
-| 1) BNL client（既定） | `feat-empty-block-policy-cf` | `nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg` | BNL 版 catapult（chainFinalizationHeight / emptyBlockPolicy / FPG）。公式 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選択可 |
-| 2) Symbol official client | `main` | `symbolplatform/symbol-server:gcc-1.0.3.9` | 公式 catapult のみ。1.0.3.6 / 1.0.3.7 / 1.0.3.9 から選択 |
+| 1) BNL client（既定） | `feat-empty-block-policy-cf` | `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp` | BNL 版 catapult（chainFinalizationHeight / emptyBlockPolicy / 公式 VRF 修正）。公式 1.0.3.11 / 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選択可 |
+| 2) Symbol official client | `main` | `symbolplatform/symbol-server:gcc-1.0.3.11` | 公式 catapult のみ。1.0.3.6 / 1.0.3.7 / 1.0.3.9 / 1.0.3.11 から選択。mainnet / testnet は 1.0.3.11 |
 | 3) BNL Custom（開発者向け） | `feat-custom-catapult` | 同上（公式のまま） | 自前ビルドの catapult イメージを検証する土台 |
 | 4) BNL PQC（試験用） | `feat-empty-block-policy` | `nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-ebp` | PQC 版 + 空ブロック抑制。非公式・実験的な試験用で、mainnet / testnet には参加不可 |
 | （一覧には表示しない） | `feat-PQC-custom-catapult` | `nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl` | 耐量子計算機暗号（PQC）専用版（空ブロック抑制なし） |
@@ -354,19 +354,30 @@ main
 
 ### feat-empty-block-policy-cf
 
-`feat-custom-catapult` の子孫です。非 PQC の統合 BNL イメージ `nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg` を既定で提供します。公式 catapult 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も引き続き選べます。
+`feat-custom-catapult` の子孫です。非 PQC の統合 BNL イメージ `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp` を既定で提供します。公式 catapult 1.0.3.11 / 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も引き続き選べます。
 
 | 機能 | 内容 |
 |---|---|
 | `chainFinalizationHeight` | ブロック生成を停止するチェーンの高さ |
 | `emptyBlockPolicy` | 空ブロック抑制（トランザクションが無い間のブロック生成を抑える） |
-| FPG | ファイナライズ停止の修正機能 |
+| finalization proof 同期の修正 | ファイナライズ停止の修正（FPG の公式版） |
+| VRF 修正 | 公式 1.0.3.11 の VRF 修正（`strictVrfPublicKeyCheck` / `vrfGammaSubgroupCheck`） |
 
 BNL イメージを選ぶと、必要な config プロパティ（`config-network.properties` の `[chain]`）が自動で注入されます。既定値は `chainFinalizationHeight = 0`、`emptyBlockPolicy = normal`、`emptyBlockHeartbeatInterval = 86400s` です。プライベートネットワークでは Configuration 画面で変更できます。
 
-mainnet / testnet でも、Configuration の Server Image で「BNL Catapult 1.0.3.9 FPG」を選べます。この場合、BNL 独自の設定は公式ネットワークと同じ動作になる上記の既定値に固定されます。
+このイメージは catapult 1.0.3.11 相当のコードですが、`catapult.server` が報告するバージョンは 1.0.3.9 のままです。
 
-旧イメージ `1.0.3.9-cf1-ebp`（FPG なし）で作成したノードは引き続き読み込めますが、新規ノードの選択肢には表示されません。
+1.0.3.11 の VRF 修正には `config-network.properties` の `[fork_heights]` に 2 つのキーが必要です。BNL は自動で書き込み、それより前のイメージ（公式 1.0.3.9 / 1.0.3.7 / 1.0.3.6、旧 BNL イメージ）を選んだときは自動で取り除きます（古いイメージはキーがあると起動しません）。
+
+| ネットワーク | `strictVrfPublicKeyCheck` | `vrfGammaSubgroupCheck` |
+|---|---|---|
+| プライベート（BNL 独自） | 1 | 1 |
+| mainnet | 5'952'255 | 5'967'570 |
+| testnet | 3'888'648 | 3'904'683 |
+
+mainnet / testnet でも、Configuration の Server Image で「BNL Catapult 1.0.3.11」を選べます。この場合、BNL 独自の設定は公式ネットワークと同じ動作になる上記の既定値に固定されます。
+
+旧イメージ `1.0.3.9-cf1-ebp-fpg`（FPG）と `1.0.3.9-cf1-ebp` で作成したノードは引き続き読み込めますが、新規ノードの選択肢には表示されません。旧イメージには VRF 修正がありません。mainnet / testnet ではどちらのフォーク高もすでに過ぎているため、1.0.3.11 への切り替えをおすすめします。データ形式は同じなので、データや高速同期のスナップショットはそのまま使えます。
 
 ### feat-PQC-custom-catapult
 

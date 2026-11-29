@@ -139,7 +139,7 @@ docker compose up -d --build
 - **Preset** — ネットワーク種別（`testnet` / `mainnet` / `bootstrap`）
 - **Assembly** — ノード構成（`dual` = Peer + API）
 - **Password** — ネットワーク暗号化パスワード
-- **Catapult Version** — サーバーバージョン（`v2` = gcc-1.0.3.6 / `1.0.3.7` / `v3` = gcc-1.0.3.9）。**参加先と同じバージョンを選んでください。** 異なると状態計算が食い違い、ブロック同期が途中で止まります
+- **Catapult Version** — サーバーバージョン（`v2` = gcc-1.0.3.6 / `1.0.3.7` / `v3` = gcc-1.0.3.9 / `v311` = gcc-1.0.3.11）。mainnet / testnet は 1.0.3.11（VRF のフォーク高を過ぎているため、1.0.3.9 のノードも自動で 1.0.3.11 に切り替わります）。**参加先と同じバージョンを選んでください。** 異なると状態計算が食い違い、ブロック同期が途中で止まります
 - **Node Settings** — ノード名、ホスト、各種鍵の設定
 - **インフレーション** — ブロック報酬のスケジュール。プリセット投入ボタンと `config-inflation.properties` の読み込みに対応
 - **投票・ファイナリティ** — ファイナライズ設定。同じくプリセット投入と `config-finalization.properties` の読み込みに対応
@@ -839,7 +839,8 @@ no packet io available for operation 'pull finalization proof task'
 | Bootstrap | symbol-bootstrap 1.1.10（[bootarou/symbol-bootstrap](https://github.com/bootarou/symbol-bootstrap)） |
 | Server V2 | symbolplatform/symbol-server:gcc-1.0.3.6 |
 | Server V3 | symbolplatform/symbol-server:gcc-1.0.3.9 |
-| REST | symbolplatform/symbol-rest:2.4.2 |
+| Server 1.0.3.11 | symbolplatform/symbol-server:gcc-1.0.3.11 |
+| REST | symbolplatform/symbol-rest:2.5.2（V2 は 2.4.2） |
 | Database | MongoDB 5.0.15 |
 | Container | Docker-in-Docker (DinD) |
 
