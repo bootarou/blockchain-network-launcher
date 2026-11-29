@@ -3850,6 +3850,42 @@ function patchDockerHostMode(targetDir: string): void {
 }
 
 // ---------------------------------------------------------------------------
+// Make rest.json valid for both REST 2.4.x and 2.5.x.
+//
+// The bundled symbol-bootstrap (v1.1.10) writes a REST 2.4 rest.json. REST
+// 2.5.x (Fastify) exits at startup without `routeExtensions` ("plugin
+// 'undefined' not supported by route system") and silently disables
+// throttling unless `throttling.max` / `throttling.timeWindow` are set. 2.4.x
+// ignores the new keys and still reads `burst` / `rate`, so writing the union
+// lets a node switch REST images in either direction without regenerating.
+// Values follow symbol-bootstrap v1.1.14 (60 requests per 1000 ms).
+// ---------------------------------------------------------------------------
+function patchRestJsonCompat(targetDir: string): void {
+  const gatewaysDir = path.join(targetDir, 'gateways');
+  if (!fs.existsSync(gatewaysDir)) return;
+  for (const gwName of fs.readdirSync(gatewaysDir)) {
+    for (const file of [path.join(gatewaysDir, gwName, 'rest.json'),
+      path.join(gatewaysDir, gwName, 'userconfig', 'resources', 'rest.json')]) {
+      if (!fs.existsSync(file)) continue;
+      try {
+        const config = JSON.parse(fs.readFileSync(file, 'utf-8'));
+        const before = JSON.stringify(config);
+        if (!Array.isArray(config.routeExtensions)) config.routeExtensions = [];
+        const throttling = config.throttling && typeof config.throttling === 'object' ? config.throttling : {};
+        config.throttling = { burst: 80, rate: 60, max: 60, timeWindow: 1000, ...throttling };
+        if (typeof config.trustProxy !== 'boolean') config.trustProxy = false;
+        if (JSON.stringify(config) !== before) {
+          fs.writeFileSync(file, JSON.stringify(config, null, 2), 'utf-8');
+          broadcastLog(`[Patch] rest.json (${gwName}): added REST 2.5 keys (routeExtensions, throttling.max/timeWindow, trustProxy)\n`);
+        }
+      } catch (e: any) {
+        broadcastLog(`[Patch] Warning: rest.json (${gwName}) compatibility patch failed: ${e.message}\n`);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Fix rest.json apiNode.host when symbol-bootstrap hardcodes a Docker IP.
 //
 // symbol-bootstrap writes the api-node-0 container IP (e.g. 172.20.0.25) into
@@ -8073,6 +8109,9 @@ app.post('/api/commands/start', async (req, res) => {
         if (restartPatchedTag) {
           patchDockerComposeImages(TARGET_DIR, restartVersion, restartPatchedTag);
         }
+        // Existing nodes keep their rest.json across restarts; add the REST 2.5
+        // keys so switching symbolRestImage does not need a full re-apply.
+        patchRestJsonCompat(TARGET_DIR);
 
         // 4. Run containers
         broadcastLog('[System] Step 2/3 – Starting containers (symbol-bootstrap run)...\n');
@@ -8419,7 +8458,10 @@ app.post('/api/commands/start', async (req, res) => {
           // images defined by their base preset.  Stale image tags from a
           // previous custom-network session (e.g. gcc-1.0.3.6 / V2) would
           // cause version mismatches with the official chain.
-          const IMAGE_KEYS = ['symbolServerImage', 'symbolRestImage', 'symbolServerToolsImage'] as const;
+          // symbolRestImage is kept: REST does not take part in consensus, and
+          // the bundled bootstrap's default (symbol-rest:2.4.3, Node 16) is
+          // older than the image the form selects.
+          const IMAGE_KEYS = ['symbolServerImage', 'symbolServerToolsImage'] as const;
           for (const k of IMAGE_KEYS) {
             if (k in officialDoc) { delete (officialDoc as any)[k]; stripped = true; }
           }
@@ -8575,6 +8617,7 @@ app.post('/api/commands/start', async (req, res) => {
       patchRestGatewayHostname(TARGET_DIR);
       patchStopGracePeriod(TARGET_DIR);
       patchRestJsonApiNodeHost(TARGET_DIR);
+      patchRestJsonCompat(TARGET_DIR);
       patchDockerHostMode(TARGET_DIR);
 
       // Step 4c: Overwrite peer files if joining an existing network
