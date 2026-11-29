@@ -32,7 +32,7 @@ export const CATAPULT_VERSIONS: CatapultVersionPreset[] = [
     label: 'V3 — Catapult 1.0.3.9 (Aggregate V3)',
     description: 'Latest version with Aggregate V3 support.',
     symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
-    symbolRestImage: 'symbolplatform/symbol-rest:2.4.4',
+    symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
     symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
     needsOpenSslPatch: true,
     configPatches: [
@@ -58,7 +58,7 @@ export const CATAPULT_VERSIONS: CatapultVersionPreset[] = [
     label: 'Catapult 1.0.3.7',
     description: 'For existing networks still running 1.0.3.7. Adds the secret-lock fork heights but not Aggregate V3.',
     symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.7',
-    symbolRestImage: 'symbolplatform/symbol-rest:2.4.4',
+    symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
     symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.7',
     needsOpenSslPatch: false,
     configPatches: [
@@ -875,7 +875,7 @@ export const PRESET_OVERRIDES: Record<string, Partial<PresetConfig>> = {
   mainnet: {
     catapultVersion: 'v3',
     symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
-    symbolRestImage: 'symbolplatform/symbol-rest:2.4.4',
+    symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
     symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
     networkType: 'mainnet', networkIdentifier: 104, networkName: 'mainnet', friendlyName: 'mainnet',
     nemesisGenerationHashSeed: '57F7DA205008026C776CB6AED843393F04CD458E0AA2D9F1D5F31A402072B2D6',
@@ -897,7 +897,7 @@ export const PRESET_OVERRIDES: Record<string, Partial<PresetConfig>> = {
   testnet: {
     catapultVersion: 'v3',
     symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
-    symbolRestImage: 'symbolplatform/symbol-rest:2.4.4',
+    symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
     symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
     networkType: 'testnet', networkIdentifier: 152, networkName: 'testnet', friendlyName: 'testnet',
     nemesisGenerationHashSeed: '49D6E1CE276A85B70EAFE52349AACCA389302E7A9754BCF1221E79494FC665A4',
@@ -960,7 +960,7 @@ export const DEFAULT_PRESET: PresetConfig = {
   certificateExpirationWarningInDays: 30,
 
   symbolServerImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
-  symbolRestImage: 'symbolplatform/symbol-rest:2.4.4',
+  symbolRestImage: 'symbolplatform/symbol-rest:2.5.2',
   symbolServerToolsImage: 'symbolplatform/symbol-server:gcc-1.0.3.9',
   symbolExplorerImage: 'symbolplatform/symbol-explorer:1.2.1',
   symbolFaucetImage: 'symbolplatform/symbol-faucet:1.0.1',
