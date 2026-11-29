@@ -365,7 +365,7 @@ main
 
 BNL イメージを選ぶと、必要な config プロパティ（`config-network.properties` の `[chain]`）が自動で注入されます。既定値は `chainFinalizationHeight = 0`、`emptyBlockPolicy = normal`、`emptyBlockHeartbeatInterval = 86400s` です。プライベートネットワークでは Configuration 画面で変更できます。
 
-このイメージは catapult 1.0.3.11 相当のコードですが、`catapult.server` が報告するバージョンは 1.0.3.9 のままです。
+`catapult.server` が報告するバージョンは 1.0.3.11 です（2026-11-29 のイメージ更新から。それより前に取得したイメージは 1.0.3.9 と報告するので、`docker pull` で取得し直してください。動作は同じです）。
 
 1.0.3.11 の VRF 修正には `config-network.properties` の `[fork_heights]` に 2 つのキーが必要です。BNL は自動で書き込み、それより前のイメージ（公式 1.0.3.9 / 1.0.3.7 / 1.0.3.6、旧 BNL イメージ）を選んだときは自動で取り除きます（古いイメージはキーがあると起動しません）。
 
