@@ -72,7 +72,7 @@ function Read-BnlBranch {
     Write-Host 'Choose the BNL branch to install or update.' -ForegroundColor White
     Write-Host ''
     Write-Host '  1) main' -ForegroundColor Cyan
-    Write-Host '     Standard / official catapult images (1.0.3.6 / 1.0.3.7 / 1.0.3.9)' -ForegroundColor DarkGray
+    Write-Host '     Standard / official catapult images (1.0.3.6 / 1.0.3.7 / 1.0.3.9 / 1.0.3.11)' -ForegroundColor DarkGray
     Write-Host '  2) feat-custom-catapult' -ForegroundColor Cyan
     Write-Host '     Custom-built catapult image support (non-PQC)' -ForegroundColor DarkGray
     Write-Host '  3) feat-empty-block-policy-cf' -ForegroundColor Cyan

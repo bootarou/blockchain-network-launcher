@@ -471,7 +471,7 @@ export function HelpPage() {
           rows={[
             ...CATAPULT_VERSIONS.map(version => [version.id, version.symbolServerImage,
               t(version.id === 'v2' ? 'help.catapultV2Note' : version.id === 'v37' ? 'help.catapultV37Note'
-                : version.id === 'v3' ? 'help.catapultV3Note' : 'help.customImageNote')]),
+                : version.id === 'v3' || version.id === 'v311' ? 'help.catapultV3Note' : 'help.customImageNote')]),
           ]}
         />
       </Section>

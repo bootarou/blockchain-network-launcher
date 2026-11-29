@@ -68,11 +68,14 @@ function fingerprint(file: string) {
 }
 const IMAGE_SPECIFIC_NETWORK_KEYS = ['[fork_heights]strictVrfPublicKeyCheck', '[fork_heights]vrfGammaSubgroupCheck'];
 function imageFamily(image: string) {
-  if (['symbolplatform/symbol-server:gcc-1.0.3.9', 'symbol-server-patched:gcc-1.0.3.9'].includes(image)) return 'official-1.0.3.9';
+  // 1.0.3.11 keeps the 1.0.3.9 data format (the official upgrade is an image
+  // swap), so official 1.0.3.9 and 1.0.3.11 share snapshots.
+  if (['symbolplatform/symbol-server:gcc-1.0.3.9', 'symbol-server-patched:gcc-1.0.3.9',
+    'symbolplatform/symbol-server:gcc-1.0.3.11', 'symbol-server-patched:gcc-1.0.3.11'].includes(image)) return 'official-1.0.3.9';
   // 1.0.3.11-cf1-ebp keeps the cf1-ebp data format, so the BNL images share snapshots.
   if (['nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp', 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg',
     'nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp'].includes(image)) return 'bnl-cf1-ebp';
-  throw new Error('Fast Sync requires a supported non-PQC image (official 1.0.3.9 or BNL cf1-ebp).');
+  throw new Error('Fast Sync requires a supported non-PQC image (official 1.0.3.9 / 1.0.3.11 or BNL cf1-ebp).');
 }
 
 export async function runtimeProfile(target: string, docker = run) {
@@ -99,7 +102,7 @@ export async function runtimeProfile(target: string, docker = run) {
       const props = canonicalProperties(path.join(resources, `config-${name}.properties`));
       // 1.0.3.11 requires these keys and older images reject them, so they
       // follow the image rather than the network; leave them out of the
-      // comparison so cf1-ebp(-fpg) snapshots still install on 1.0.3.11.
+      // comparison so 1.0.3.9 / cf1-ebp(-fpg) snapshots still install on 1.0.3.11.
       for (const key of IMAGE_SPECIFIC_NETWORK_KEYS) delete props[key];
       configuration[role + '/' + name] = hash(JSON.stringify(Object.entries(props).sort(([a], [b]) => a.localeCompare(b))));
     }

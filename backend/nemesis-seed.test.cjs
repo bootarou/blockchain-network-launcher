@@ -94,20 +94,24 @@ test('1.0.3.11 is the default while existing EBP and FPG presets retain their im
   assert.equal(resolveVersionInner().id, 'custom');
 });
 
-test('official networks accept official, 1.0.3.11 or existing FPG images and isolate custom defaults', () => {
+test('official networks run official 1.0.3.11 (1.0.3.9 is moved to it), BNL 1.0.3.11 or existing FPG', () => {
   let image = BNL_1011;
-  const logs = [];
-  const official = { id: 'v3', configPatches: [], removeProps: [{ file: 'config-network.properties', keys: ['emptyBlockPolicy', 'other', ...VRF_KEYS] }] };
+  const logs = [], upgrades = [];
+  const v311 = { id: 'v311', serverImage: 'symbolplatform/symbol-server:gcc-1.0.3.11',
+    configPatches: [{ file: 'config-network.properties', section: '[fork_heights]', props: { strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' } }],
+    removeProps: [{ file: 'config-network.properties', keys: ['emptyBlockPolicy', 'other'] }] };
+  const v3 = { id: 'v3', configPatches: [], removeProps: [{ file: 'config-network.properties', keys: ['emptyBlockPolicy', 'other', ...VRF_KEYS] }] };
   const { officialNetworkVersion } = evaluate('export ' + serverFunction('officialNetworkVersion'), {
-    fs: { readFileSync: () => '' }, yaml: { load: () => ({ symbolServerImage: image }) },
-    PRESET_PATH: 'unused', CATAPULT_VERSIONS: [official], structuredClone, DEFAULT_BNL_SERVER_IMAGE: BNL_1011,
-    VRF_FORK_HEIGHT_KEYS: VRF_KEYS, ...vrfHelpers, broadcastLog: m => logs.push(m),
+    fs: { readFileSync: () => '' }, yaml: { load: () => (image === undefined ? {} : { symbolServerImage: image }) },
+    PRESET_PATH: 'unused', CATAPULT_VERSIONS: [v3, v311], structuredClone, DEFAULT_BNL_SERVER_IMAGE: BNL_1011,
+    VRF_FORK_HEIGHT_KEYS: VRF_KEYS, ...vrfHelpers, broadcastLog: m => logs.push(m), recordVersionUpgrade: v => upgrades.push(v.id),
   });
   const heights = { mainnet: ["5'952'255", "5'967'570"], testnet: ["3'888'648", "3'904'683"] };
   for (const preset of ['mainnet', 'testnet']) {
     const v = officialNetworkVersion(preset);
     assert.equal(v.id, 'custom-public-bnl');
     assert.equal(v.serverImage, image);
+    assert.equal(v.needsOpenSslPatch, false);
     assert.equal(v.postGenPatches[0].props.chainFinalizationHeight, '0');
     assert.equal(v.postGenPatches[0].props.emptyBlockPolicy, 'normal');
     assert.equal(v.postGenPatches[1].section, '[fork_heights]');
@@ -120,13 +124,19 @@ test('official networks accept official, 1.0.3.11 or existing FPG images and iso
   assert.equal(fpg.serverImage, BNL_FPG);
   assert.equal(fpg.postGenPatches.length, 1);
   assert.deepEqual(Array.from(fpg.removeProps[0].keys), ['other', ...VRF_KEYS]);
-  assert.match(logs[0], /VRF/);
-  assert.equal(official.removeProps[0].keys.length, 4);
-  for (image of ['arbitrary/image:latest', BNL_EBP])
+  assert.match(logs.at(-1), /VRF/);
+  for (image of ['arbitrary/image:latest', BNL_EBP, 'symbolplatform/symbol-server:gcc-1.0.3.7'])
     assert.throws(() => officialNetworkVersion('mainnet'), /Unsupported/);
   assert.equal(officialNetworkVersion('bootstrap'), undefined);
-  image = 'symbolplatform/symbol-server:gcc-1.0.3.9';
-  assert.equal(officialNetworkVersion('mainnet').id, 'v3');
+  for (image of ['symbolplatform/symbol-server:gcc-1.0.3.11', 'symbol-server-patched:gcc-1.0.3.11', undefined]) {
+    assert.equal(officialNetworkVersion('mainnet').id, 'v311');
+  }
+  assert.equal(upgrades.length, 0);
+  for (image of ['symbolplatform/symbol-server:gcc-1.0.3.9', 'symbol-server-patched:gcc-1.0.3.9']) {
+    assert.equal(officialNetworkVersion('testnet').id, 'v311');
+  }
+  assert.deepEqual(upgrades, ['v311', 'v311']);
+  assert.match(logs.at(-1), /1\.0\.3\.9 lacks the VRF fixes/);
 });
 
 test('official fallback fork heights include the VRF forks', () => {
@@ -439,4 +449,51 @@ test('REST runs 2.5.2 by default and official networks keep the selected REST im
   assert.ok(serverSource.includes("const IMAGE_KEYS = ['symbolServerImage', 'symbolServerToolsImage'] as const;"));
   for (const call of ['patchRestJsonApiNodeHost(TARGET_DIR);\n      patchRestJsonCompat(TARGET_DIR);', 'patchRestJsonCompat(TARGET_DIR);\n'])
     assert.ok(serverSource.includes(call));
+});
+
+
+const vrfApply = evaluate(['versionHasVrfForkHeights', 'applyVrfForkHeights', 'upsertIniSectionProperty', 'vrfForkHeightsPatch']
+  .map(n => 'export ' + serverFunction(n)).join('\n'), { fs, path, VRF_FORK_HEIGHT_KEYS: VRF_KEYS, broadcastLog() {} });
+const ver311 = { id: 'v311', configPatches: [{ file: 'config-network.properties', section: '[fork_heights]', props: { strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' } }] };
+const ver3 = { id: 'v3', configPatches: [{ file: 'config-network.properties', section: '[fork_heights]', props: { uniqueAggregateTransactionHash: '0' } }] };
+const verBnl = { id: 'custom', configPatches: ver3.configPatches, postGenPatches: [vrfHelpers.vrfForkHeightsPatch()] };
+
+test('a version needs the VRF keys when either its template or its post-generation patches carry them', () => {
+  const { versionHasVrfForkHeights } = vrfApply;
+  assert.equal(versionHasVrfForkHeights(ver311), true);
+  assert.equal(versionHasVrfForkHeights(verBnl), true);
+  assert.equal(versionHasVrfForkHeights(ver3), false);
+  assert.equal(versionHasVrfForkHeights({ ...ver3, postGenPatches: [{ file: 'config-network.properties', section: '[chain]', props: { emptyBlockPolicy: 'normal' } }] }), false);
+});
+
+test('VRF fork heights are forced per network in node and REST configs, and removed for older versions', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-vrf-apply-'));
+  try {
+    const files = ['nodes/api-node-0/server-config/resources', 'nodes/api-node-0/broker-config/resources', 'gateways/rest-gateway/api-node-config']
+      .map(d => path.join(root, d, 'config-network.properties'));
+    const original = "[chain]\na = 1\n\n[fork_heights]\nuniqueAggregateTransactionHash = 4'759'100\nstrictVrfPublicKeyCheck = 1\n\n[plugin:x]\nb = 2\n";
+    for (const f of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, original); }
+    vrfApply.applyVrfForkHeights(root, ver311, 'mainnet');
+    for (const f of files) {
+      const text = fs.readFileSync(f, 'utf8');
+      const forks = text.slice(text.indexOf('[fork_heights]'), text.indexOf('[plugin:x]'));
+      assert.match(forks, /^strictVrfPublicKeyCheck = 5'952'255$/m);
+      assert.match(forks, /^vrfGammaSubgroupCheck = 5'967'570$/m);
+    }
+    vrfApply.applyVrfForkHeights(root, verBnl, 'bootstrap');
+    for (const f of files) assert.match(fs.readFileSync(f, 'utf8'), /^vrfGammaSubgroupCheck = 1$/m);
+    vrfApply.applyVrfForkHeights(root, ver3, 'mainnet');
+    for (const f of files) { const t = fs.readFileSync(f, 'utf8'); assert.doesNotMatch(t, /vrf/i); assert.match(t, /^b = 2$/m); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('BNL 1.0.3.11 takes the 1.0.3.11 template patches so nemgen can create a network', () => {
+  const block = serverSource.slice(serverSource.indexOf("const v311 = CATAPULT_VERSIONS.find((v) => v.id === 'v311')!;"));
+  assert.ok(block.includes('configPatches: vrf ? v311.configPatches : v3.configPatches,'));
+  assert.ok(serverSource.indexOf('const VRF_FORK_HEIGHT_KEYS') < serverSource.indexOf("const v311 = CATAPULT_VERSIONS.find((v) => v.id === 'v311')!;"));
+  assert.ok(serverFunction('patchMustacheTemplates').includes('if (!versionHasVrfForkHeights(version))'));
+  assert.ok(serverSource.includes('hardenGeneratedConfigs(TARGET_DIR, restartVersion);\n        applyVrfForkHeights(TARGET_DIR, restartVersion, basePreset);'));
+  assert.ok(serverSource.includes('hardenGeneratedConfigs(TARGET_DIR, version);\n      applyVrfForkHeights(TARGET_DIR, version, basePreset);'));
+  const frontend = fs.readFileSync(path.join(__dirname, '../frontend/src/constants.ts'), 'utf8');
+  assert.equal((frontend.match(/catapultVersion: 'v311'/g) ?? []).length, 3);
 });

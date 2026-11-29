@@ -301,8 +301,12 @@ export function ConfigForm({ config, onChange }: ConfigFormProps) {
   const visibleFields = (fields: FieldMeta[]) =>
     isPublicNet ? fields.filter((f) => f.editableOnPublicNetwork).map(f => f.key === 'symbolServerImage' ? {
       ...f, type: 'select' as const, options: [
-        { value: 'symbolplatform/symbol-server:gcc-1.0.3.9', label: 'Official Catapult 1.0.3.9' },
+        { value: 'symbolplatform/symbol-server:gcc-1.0.3.11', label: 'Official Catapult 1.0.3.11' },
         { value: DEFAULT_BNL_SERVER_IMAGE, label: 'BNL Catapult 1.0.3.11' },
+        // A node still set to official 1.0.3.9 keeps it listed; the backend
+        // moves it to 1.0.3.11 at the next start (VRF forks are past).
+        ...(/symbol-server(?:-patched)?:gcc-1\.0\.3\.9$/.test(String(config.symbolServerImage ?? ''))
+          ? [{ value: String(config.symbolServerImage), label: 'Official Catapult 1.0.3.9（次回起動時に 1.0.3.11 へ切替）' }] : []),
         // Nodes already on the FPG image keep it listed; it lacks the VRF fixes.
         ...(config.symbolServerImage === LEGACY_FPG_IMAGE
           ? [{ value: LEGACY_FPG_IMAGE, label: 'BNL Catapult 1.0.3.9 FPG（旧・VRF 修正なし）' }] : []),
