@@ -314,3 +314,23 @@ test('custom images opt in to the 1.0.3.11 patches only when CUSTOM_CONFIG_PATCH
   // The helpers run at module load inside that block, so they must be declared before it.
   assert.ok(serverSource.indexOf('const VRF_FORK_HEIGHT_KEYS') < serverSource.indexOf('if (process.env.CUSTOM_SERVER_IMAGE) {'));
 });
+
+test('the REST image is applied on mainnet/testnet, where the preset has no server image', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-rest-image-'));
+  const yaml = require('js-yaml');
+  try {
+    const presetPath = path.join(root, 'custom-preset.yml');
+    fs.mkdirSync(path.join(root, 'docker'));
+    const compose = path.join(root, 'docker/docker-compose.yml');
+    const original = 'services:\n  node:\n    image: symbol-server-patched:gcc-1.0.3.11\n  rest-gateway:\n    image: symbolplatform/symbol-rest:2.4.3\n';
+    fs.writeFileSync(compose, original);
+    fs.writeFileSync(presetPath, yaml.dump({ symbolRestImage: 'symbolplatform/symbol-rest:2.5.2' }));
+    const { forceCorrectDockerComposeImages } = evaluate('export ' + serverFunction('forceCorrectDockerComposeImages'),
+      { fs, path, yaml, PRESET_PATH: presetPath, broadcastLog() {} });
+    forceCorrectDockerComposeImages(root);
+    assert.equal(fs.readFileSync(compose, 'utf8'), original.replace('symbol-rest:2.4.3', 'symbol-rest:2.5.2'));
+    fs.writeFileSync(presetPath, yaml.dump({}));
+    forceCorrectDockerComposeImages(root);
+    assert.match(fs.readFileSync(compose, 'utf8'), /symbol-rest:2\.5\.2/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
