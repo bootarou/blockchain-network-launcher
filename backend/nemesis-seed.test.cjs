@@ -30,61 +30,149 @@ function fixture() {
   return Buffer.concat([block, Buffer.alloc(32, 0x42), Buffer.alloc(32, 0x99)]);
 }
 
-test('FPG is the default while existing EBP presets retain their image and required properties', () => {
-  const fpg = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
-  const legacy = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp';
-  assert.ok(serverSource.includes(`const DEFAULT_BNL_SERVER_IMAGE = '${fpg}'`));
-  const frontend = fs.readFileSync(path.join(__dirname, '../frontend/src/constants.ts'), 'utf8');
-  assert.ok(frontend.includes(`const DEFAULT_BNL_SERVER_IMAGE = '${fpg}'`));
-  const { resolveVersionInner } = evaluate('export ' + serverFunction('resolveVersionInner'), {
-    fs: { existsSync: () => true, readFileSync: () => '' }, yaml: { load: () => ({ symbolServerImage: legacy }) },
-    PRESET_PATH: 'unused', DEFAULT_BNL_SERVER_IMAGE: fpg, structuredClone, broadcastLog() {},
-    CATAPULT_VERSIONS: [{ id: 'v3', serverImage: 'symbolplatform/symbol-server:gcc-1.0.3.9' }, { id: 'custom', serverImage: fpg }],
-    builtinPatchesForImage: () => [{ props: { emptyBlockPolicy: 'normal' } }],
-  });
-  const version = resolveVersionInner();
-  assert.equal(version.serverImage, legacy);
-  assert.equal(version.id, 'custom-legacy-ebp');
-  assert.equal(version.postGenPatches[0].props.emptyBlockPolicy, 'normal');
+const BNL_1011 = 'nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp';
+const BNL_FPG = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
+const BNL_EBP = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp';
+const VRF_KEYS = ['strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'];
+const vrfHelpers = evaluate(['imageHasVrfForkHeights', 'vrfForkHeightsPatch', 'withoutRemovedKeys']
+  .map(name => 'export ' + serverFunction(name)).join('\n'));
+
+test('only BNL images on catapult 1.0.3.11+ need the VRF fork heights', () => {
+  const { imageHasVrfForkHeights } = vrfHelpers;
+  for (const image of [BNL_1011, 'nftdrive-bnl-catapult-server-patched:1.0.3.11-cf1-ebp', 'nftdrive/bnl-catapult-server:1.0.3.12-cf1-ebp',
+    'nftdrive/bnl-catapult-server:1.0.4.0-cf1-ebp', 'nftdrive/bnl-catapult-server:1.0.3.11'])
+    assert.equal(imageHasVrfForkHeights(image), true, image);
+  for (const image of [BNL_FPG, BNL_EBP, 'nftdrive/bnl-catapult-server:1.0.3.9-cf1', 'nftdrive/bnl-catapult-server:1.0.3.10-cf1-ebp',
+    'symbolplatform/symbol-server:gcc-1.0.3.11', 'symbolplatform/symbol-server:gcc-1.0.3.9', 'catapult-server-bnl:local',
+    // PQC uses iVRF instead of ECVRF, so the ECVRF fork heights never apply.
+    'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-ebp', 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-ebp-fpg',
+    'nftdrive/bnl-catapult-server-pqc:1.0.3.11-bnl-ebp', 'nftdrive-bnl-catapult-server-pqc-patched:1.0.3.12-bnl',
+    'nftdrive/bnl-catapult-server:1.0.3.11-pqc'])
+    assert.equal(imageHasVrfForkHeights(image), false, image);
 });
 
-test('official networks accept only official or FPG images and isolate custom defaults', () => {
-  let image = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
-  const official = { id: 'v3', configPatches: [], removeProps: [{ file: 'config-network.properties', keys: ['emptyBlockPolicy', 'other'] }] };
+test('VRF fork heights use official values on public networks and 1 on private networks', () => {
+  const { vrfForkHeightsPatch } = vrfHelpers;
+  assert.deepEqual({ ...vrfForkHeightsPatch('mainnet').props }, { strictVrfPublicKeyCheck: "5'952'255", vrfGammaSubgroupCheck: "5'967'570" });
+  assert.deepEqual({ ...vrfForkHeightsPatch('testnet').props }, { strictVrfPublicKeyCheck: "3'888'648", vrfGammaSubgroupCheck: "3'904'683" });
+  for (const preset of ['', 'bootstrap', undefined])
+    assert.deepEqual({ ...vrfForkHeightsPatch(preset).props }, { strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' });
+  assert.equal(vrfForkHeightsPatch().section, '[fork_heights]');
+  assert.equal(vrfForkHeightsPatch().file, 'config-network.properties');
+  // Every official version strips the keys: their loaders reject unknown fork heights.
+  for (const id of ["id: 'v3'", "id: 'v37'", "id: 'v2'"]) {
+    const block = serverSource.slice(serverSource.indexOf(id), serverSource.indexOf('],\n  },', serverSource.indexOf(id)));
+    for (const key of VRF_KEYS) assert.ok(block.includes(`'${key}'`), `${id} must remove ${key}`);
+  }
+});
+
+test('1.0.3.11 is the default while existing EBP and FPG presets retain their image without VRF keys', () => {
+  assert.ok(serverSource.includes(`const DEFAULT_BNL_SERVER_IMAGE = '${BNL_1011}'`));
+  const frontend = fs.readFileSync(path.join(__dirname, '../frontend/src/constants.ts'), 'utf8');
+  assert.ok(frontend.includes(`const DEFAULT_BNL_SERVER_IMAGE = '${BNL_1011}'`));
+  let current;
+  const { resolveVersionInner } = evaluate('export ' + serverFunction('resolveVersionInner'), {
+    fs: { existsSync: () => true, readFileSync: () => '' }, yaml: { load: () => ({ symbolServerImage: current }) },
+    PRESET_PATH: 'unused', DEFAULT_BNL_SERVER_IMAGE: BNL_1011, LEGACY_BNL_SERVER_IMAGES: [BNL_EBP, BNL_FPG],
+    structuredClone, broadcastLog() {}, withoutRemovedKeys: vrfHelpers.withoutRemovedKeys,
+    CATAPULT_VERSIONS: [
+      { id: 'v3', serverImage: 'symbolplatform/symbol-server:gcc-1.0.3.9', configPatches: [],
+        removeProps: [{ file: 'config-network.properties', keys: ['emptyBlockPolicy', ...VRF_KEYS] }] },
+      { id: 'custom', serverImage: BNL_1011, removeProps: [] },
+    ],
+    builtinPatchesForImage: () => [{ props: { emptyBlockPolicy: 'normal' } }],
+  });
+  for (const legacy of [BNL_EBP, BNL_FPG, 'nftdrive-bnl-catapult-server-patched:1.0.3.9-cf1-ebp-fpg']) {
+    current = legacy;
+    const version = resolveVersionInner();
+    assert.equal(version.serverImage, legacy.includes('patched') ? BNL_FPG : legacy);
+    assert.equal(version.id, 'custom-legacy-ebp');
+    assert.equal(version.postGenPatches[0].props.emptyBlockPolicy, 'normal');
+    assert.deepEqual(Array.from(version.removeProps[0].keys), VRF_KEYS);
+  }
+  current = BNL_1011;
+  assert.equal(resolveVersionInner().id, 'custom');
+});
+
+test('official networks accept official, 1.0.3.11 or existing FPG images and isolate custom defaults', () => {
+  let image = BNL_1011;
+  const logs = [];
+  const official = { id: 'v3', configPatches: [], removeProps: [{ file: 'config-network.properties', keys: ['emptyBlockPolicy', 'other', ...VRF_KEYS] }] };
   const { officialNetworkVersion } = evaluate('export ' + serverFunction('officialNetworkVersion'), {
     fs: { readFileSync: () => '' }, yaml: { load: () => ({ symbolServerImage: image }) },
-    PRESET_PATH: 'unused', CATAPULT_VERSIONS: [official], structuredClone,
+    PRESET_PATH: 'unused', CATAPULT_VERSIONS: [official], structuredClone, DEFAULT_BNL_SERVER_IMAGE: BNL_1011,
+    VRF_FORK_HEIGHT_KEYS: VRF_KEYS, ...vrfHelpers, broadcastLog: m => logs.push(m),
   });
+  const heights = { mainnet: ["5'952'255", "5'967'570"], testnet: ["3'888'648", "3'904'683"] };
   for (const preset of ['mainnet', 'testnet']) {
     const v = officialNetworkVersion(preset);
+    assert.equal(v.id, 'custom-public-bnl');
     assert.equal(v.serverImage, image);
     assert.equal(v.postGenPatches[0].props.chainFinalizationHeight, '0');
     assert.equal(v.postGenPatches[0].props.emptyBlockPolicy, 'normal');
+    assert.equal(v.postGenPatches[1].section, '[fork_heights]');
+    assert.deepEqual([v.postGenPatches[1].props.strictVrfPublicKeyCheck, v.postGenPatches[1].props.vrfGammaSubgroupCheck], heights[preset]);
     assert.deepEqual(Array.from(v.removeProps[0].keys), ['other']);
   }
-  assert.equal(official.removeProps[0].keys.length, 2);
-  image = 'arbitrary/image:latest';
-  assert.throws(() => officialNetworkVersion('mainnet'), /Unsupported/);
+  assert.equal(logs.length, 0);
+  image = BNL_FPG;
+  const fpg = officialNetworkVersion('mainnet');
+  assert.equal(fpg.serverImage, BNL_FPG);
+  assert.equal(fpg.postGenPatches.length, 1);
+  assert.deepEqual(Array.from(fpg.removeProps[0].keys), ['other', ...VRF_KEYS]);
+  assert.match(logs[0], /VRF/);
+  assert.equal(official.removeProps[0].keys.length, 4);
+  for (image of ['arbitrary/image:latest', BNL_EBP])
+    assert.throws(() => officialNetworkVersion('mainnet'), /Unsupported/);
   assert.equal(officialNetworkVersion('bootstrap'), undefined);
   image = 'symbolplatform/symbol-server:gcc-1.0.3.9';
   assert.equal(officialNetworkVersion('mainnet').id, 'v3');
 });
 
-test('official to FPG and back updates generated preset and both Catapult containers', () => {
+test('official fallback fork heights include the VRF forks', () => {
+  const { getOfficialForkHeightsFallback } = evaluate('export ' + serverFunction('getOfficialForkHeightsFallback'), vrfHelpers);
+  assert.equal(getOfficialForkHeightsFallback('mainnet').vrfGammaSubgroupCheck, "5'967'570");
+  assert.equal(getOfficialForkHeightsFallback('testnet').strictVrfPublicKeyCheck, "3'888'648");
+  assert.deepEqual({ ...getOfficialForkHeightsFallback('bootstrap') }, {});
+});
+
+test('generated configs gain the VRF keys for 1.0.3.11 and lose them when switching back', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-vrf-'));
+  try {
+    const files = ['server-config', 'broker-config'].map(d => path.join(root, 'nodes/api-node-0', d, 'resources/config-network.properties'));
+    const original = "[chain]\nchainFinalizationHeight = 0\n\n[fork_heights]\nuniqueAggregateTransactionHash = 0\n\n[plugin:x]\na = 1\n";
+    for (const f of files) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, original); }
+    const { patchGeneratedConfigs } = evaluate('export ' + serverFunction('patchGeneratedConfigs'), {
+      fs, path, yaml: require('js-yaml'), broadcastLog() {},
+    });
+    const removeProps = [{ file: 'config-network.properties', keys: VRF_KEYS }];
+    patchGeneratedConfigs(root, { configPatches: [], postGenPatches: [vrfHelpers.vrfForkHeightsPatch()],
+      removeProps: vrfHelpers.withoutRemovedKeys(removeProps, VRF_KEYS) });
+    for (const f of files) {
+      const text = fs.readFileSync(f, 'utf8');
+      const forkHeights = text.slice(text.indexOf('[fork_heights]'), text.indexOf('[plugin:x]'));
+      assert.match(forkHeights, /^strictVrfPublicKeyCheck = 1$/m);
+      assert.match(forkHeights, /^vrfGammaSubgroupCheck = 1$/m);
+    }
+    patchGeneratedConfigs(root, { configPatches: [], postGenPatches: [], removeProps });
+    for (const f of files) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /Vrf|vrf/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('switching between official, 1.0.3.11 and FPG updates generated preset and both Catapult containers', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-public-image-'));
   const yaml = require('js-yaml');
   try {
     const official = 'symbolplatform/symbol-server:gcc-1.0.3.9';
-    const fpg = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
     fs.mkdirSync(path.join(root, 'docker'));
     fs.writeFileSync(path.join(root, 'custom-preset.yml'), '{}');
     fs.writeFileSync(path.join(root, 'preset.yml'), yaml.dump({ symbolServerImage: official, nodes: [{ serverImage: official, brokerImage: official }] }));
     const compose = path.join(root, 'docker/docker-compose.yml');
     fs.writeFileSync(compose, yaml.dump({ services: { node: { image: official }, broker: { image: official }, db: { image: 'mongo:5.0.15' } } }));
     const funcs = evaluate('export ' + serverFunction('rewriteGeneratedPresetImages') + '\nexport ' + serverFunction('patchDockerComposeImages'), {
-      fs, path, yaml, SHARED_DIR: root, broadcastLog() {},
+      fs, path, yaml, SHARED_DIR: root, broadcastLog() {}, KNOWN_BNL_SERVER_IMAGES: [BNL_1011, BNL_EBP, BNL_FPG],
     });
-    for (const image of [fpg, official]) {
+    for (const image of [BNL_1011, official, BNL_FPG, BNL_1011, official]) {
       funcs.rewriteGeneratedPresetImages(root, { serverImage: image }, image);
       funcs.patchDockerComposeImages(root, { serverImage: image }, image);
       const preset = yaml.load(fs.readFileSync(path.join(root, 'preset.yml'), 'utf8'));
@@ -133,7 +221,7 @@ test('saved custom policy replaces heartbeat in both node roles and REST without
     applySavedCustomConfigValues(root, version);
     for (const file of files) assert.equal(fs.readFileSync(file, 'utf8'), original.replace('= heartbeat', '= normal'));
     fs.writeFileSync(meta, JSON.stringify({ customConfigValues: { emptyBlockPolicy: 'suppress', chainFinalizationHeight: '5000' } }));
-    applySavedCustomConfigValues(root, { ...version, id: 'custom-public-fpg' });
+    applySavedCustomConfigValues(root, { ...version, id: 'custom-public-bnl' });
     for (const file of files) assert.equal(fs.readFileSync(file, 'utf8'), original.replace('= heartbeat', '= normal'));
     fs.writeFileSync(meta, JSON.stringify({ customConfigValues: {} }));
     applySavedCustomConfigValues(root, version);

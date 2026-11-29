@@ -11,6 +11,8 @@ import {
   NEMESIS_MOSAIC_FIELDS,
   PRESET_OVERRIDES,
   isPublicNetworkPreset,
+  DEFAULT_BNL_SERVER_IMAGE,
+  LEGACY_FPG_IMAGE,
   type PresetConfig,
   type FieldMeta,
   type NodeConfig,
@@ -300,7 +302,10 @@ export function ConfigForm({ config, onChange }: ConfigFormProps) {
     isPublicNet ? fields.filter((f) => f.editableOnPublicNetwork).map(f => f.key === 'symbolServerImage' ? {
       ...f, type: 'select' as const, options: [
         { value: 'symbolplatform/symbol-server:gcc-1.0.3.9', label: 'Official Catapult 1.0.3.9' },
-        { value: 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg', label: 'BNL Catapult 1.0.3.9 FPG' },
+        { value: DEFAULT_BNL_SERVER_IMAGE, label: 'BNL Catapult 1.0.3.11' },
+        // Nodes already on the FPG image keep it listed; it lacks the VRF fixes.
+        ...(config.symbolServerImage === LEGACY_FPG_IMAGE
+          ? [{ value: LEGACY_FPG_IMAGE, label: 'BNL Catapult 1.0.3.9 FPG（旧・VRF 修正なし）' }] : []),
       ],
     } : f) : fields;
 

@@ -241,6 +241,30 @@ test('FPG image can install a snapshot from the original BNL image', async t => 
   assert.throws(() => validateSnapshot({ ...snapshot, serverImage: 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-unknown' }));
 });
 
+test('1.0.3.11 image installs an FPG snapshot although it adds the VRF fork heights', async t => {
+  const f = await readyGenerated(t);
+  const snapshot = { ...f.snapshot, serverImage: 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg' };
+  put(path.join(f.target, '.fast-sync/snapshot.json'), JSON.stringify(snapshot));
+  for (const role of ['server', 'broker']) {
+    const file = path.join(f.node, `${role}-config/resources/config-network.properties`);
+    fs.appendFileSync(file, '[fork_heights]\nstrictVrfPublicKeyCheck = 1\nvrfGammaSubgroupCheck = 1\n');
+  }
+  const compose = JSON.parse(await f.docker(['compose']));
+  for (const service of ['server', 'broker']) compose.services[service].image = 'nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp';
+  f.setCompose(compose);
+  await f.sync.install();
+  assert.equal(f.sync.status().state, 'complete');
+});
+
+test('other network differences still block a snapshot', async t => {
+  const f = await readyGenerated(t);
+  for (const role of ['server', 'broker']) {
+    const file = path.join(f.node, `${role}-config/resources/config-network.properties`);
+    fs.appendFileSync(file, '[fork_heights]\nuniqueAggregateTransactionHash = 1\n');
+  }
+  await assert.rejects(f.sync.install(), /configuration mismatch/);
+});
+
 test('first start installs both datasets together and keeps independently generated keys', async t => {
   const f = await readyGenerated(t);
   const cert = fs.readFileSync(path.join(f.node, 'cert/ca.cert.pem'));

@@ -102,7 +102,9 @@ export const CATAPULT_VERSIONS: CatapultVersionPreset[] = [
 // NOTE: the backend must have CUSTOM_SERVER_IMAGE set to the same list
 // (both sides default to the BNL image when unset).
 // ---------------------------------------------------------------------------
-export const DEFAULT_BNL_SERVER_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
+export const DEFAULT_BNL_SERVER_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp';
+// Earlier default; still accepted for nodes that already use it (no VRF fixes).
+export const LEGACY_FPG_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
 
 const _customServerImages = ((((import.meta.env.VITE_CUSTOM_SERVER_IMAGE as string | undefined) ?? '').trim()) || DEFAULT_BNL_SERVER_IMAGE)
   .split(',')
@@ -116,7 +118,7 @@ if (_customServerImages.length > 0) {
       id: i === 0 ? 'custom' : `custom-${i + 1}`,
       label: isBnl ? `BNL — ${image}` : `Custom — ${image}`,
       description: isBnl
-        ? `BNL 版（chainFinalizationHeight + emptyBlockPolicy${image.endsWith('-fpg') ? ' + ファイナライズ同期ガード（FPG）' : ''}）。必要な config プロパティは自動注入されます。`
+        ? `BNL 版（chainFinalizationHeight + emptyBlockPolicy${image.endsWith('-fpg') ? ' + ファイナライズ同期ガード（FPG）' : /:1\.0\.3\.(?:1\d|[2-9]\d)-/.test(image) ? ' + 公式 1.0.3.11 の VRF 修正' : ''}）。必要な config プロパティは自動注入されます。`
         : 'ローカルビルドのサーバーイメージをテスト（VITE_CUSTOM_SERVER_IMAGE / backend CUSTOM_SERVER_IMAGE）。',
       symbolServerImage: image,
       symbolRestImage: (import.meta.env.VITE_CUSTOM_REST_IMAGE as string | undefined) || _v3.symbolRestImage,
@@ -672,7 +674,7 @@ export interface CustomPatchField {
 // VITE_CUSTOM_CONFIG_PATCHES. Ordered most-specific first; first match wins.
 const BNL_IMAGE_BUILTIN_PATCH_FIELDS: { pattern: RegExp; fields: CustomPatchField[] }[] = [
   {
-    // chainFinalization + emptyBlockPolicy edition (e.g. nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp)
+    // chainFinalization + emptyBlockPolicy edition (e.g. nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp)
     pattern: /bnl-catapult-server:\S*-ebp(?:-fpg)?$/,
     fields: [
       { file: 'config-network.properties', section: '[chain]', key: 'chainFinalizationHeight', defaultValue: '0' },

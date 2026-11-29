@@ -15,7 +15,9 @@ This follows the single-node recovery exercised on September 23, 2026.
   cache database storage and verifiable state enabled, database `catapult`,
   MongoDB `mongo:5.0.15` actually using `--dbpath=/dbdata`.
 - Non-PQC images: `symbolplatform/symbol-server:gcc-1.0.3.9`,
-  `symbol-server-patched:gcc-1.0.3.9`, or
+  `symbol-server-patched:gcc-1.0.3.9`,
+  `nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp`,
+  `nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg`, or
   `nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp`.
 - Other images/versions, PQC, multi-node layouts, symlinked node trees and
   remote Docker contexts are not supported. No image is pulled during recovery.

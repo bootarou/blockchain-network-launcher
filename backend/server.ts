@@ -2979,6 +2979,11 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
         file: 'config-node.properties',
         keys: ['nodeEqualityStrategy'],
       },
+      {
+        // 1.0.3.11+ fork heights; 1.0.3.9 counts [fork_heights] keys strictly.
+        file: 'config-network.properties',
+        keys: ['strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'],
+      },
     ],
   },
   {
@@ -3009,7 +3014,7 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
     removeProps: [
       {
         file: 'config-network.properties',
-        keys: ['uniqueAggregateTransactionHash'],
+        keys: ['uniqueAggregateTransactionHash', 'strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'],
       },
       {
         file: 'config-node.properties',
@@ -3032,6 +3037,7 @@ const CATAPULT_VERSIONS: CatapultVersionDef[] = [
           'totalVotingBalance', 'treasuryReissuanceEpoch',
           'uniqueAggregateTransactionHash',
           'skipSecretLockUniquenessChecks', 'skipSecretLockExpirations', 'forceSecretLockExpirations',
+          'strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck',
         ],
       },
       {
@@ -3152,7 +3158,47 @@ const CUSTOM_EXTRA_PATCH_DEFAULTS: PropertiesPatch[] = [];
 // is offered by default alongside the official v2/v3 images. Set
 // CUSTOM_SERVER_IMAGE to test other images instead (comma-separated), or set it
 // to "none" to hide the custom entry entirely. Must match VITE_CUSTOM_SERVER_IMAGE.
-const DEFAULT_BNL_SERVER_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
+const DEFAULT_BNL_SERVER_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp';
+
+// Earlier BNL images. Existing nodes keep running them, but they are no longer
+// offered for new nodes (they lack the official VRF fixes of 1.0.3.11).
+const LEGACY_BNL_SERVER_IMAGES = [
+  'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp',
+  'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg',
+];
+const KNOWN_BNL_SERVER_IMAGES = [DEFAULT_BNL_SERVER_IMAGE, ...LEGACY_BNL_SERVER_IMAGES];
+
+// Catapult 1.0.3.11 added two [fork_heights] keys. Its config loader counts the
+// keys strictly, so 1.0.3.11+ refuses to start without them and every older
+// image (official 1.0.3.6/7/9, cf1-ebp, cf1-ebp-fpg) refuses to start with them.
+const VRF_FORK_HEIGHT_KEYS = ['strictVrfPublicKeyCheck', 'vrfGammaSubgroupCheck'];
+
+/**
+ * True for non-PQC BNL images built on catapult 1.0.3.11 or later. PQC images
+ * never qualify, whatever their tag: they replace ECVRF with iVRF, so the
+ * ECVRF fixes (and their fork-height keys) are not part of them.
+ */
+function imageHasVrfForkHeights(image: string): boolean {
+  if (/pqc/i.test(image)) return false;
+  const m = image.match(/bnl-catapult-server(?:-patched)?:(\d+)\.(\d+)\.(\d+)\.(\d+)(?:-|$)/i);
+  if (!m) return false;
+  const [a, b, c, d] = m.slice(1).map(Number);
+  return a !== 1 ? a > 1 : b !== 0 ? b > 0 : c !== 3 ? c > 3 : d >= 11;
+}
+
+/** VRF fork heights: official values on mainnet/testnet, 1 on BNL private networks. */
+function vrfForkHeightsPatch(basePreset = ''): PropertiesPatch {
+  const props = basePreset === 'mainnet'
+    ? { strictVrfPublicKeyCheck: "5'952'255", vrfGammaSubgroupCheck: "5'967'570" }
+    : basePreset === 'testnet'
+      ? { strictVrfPublicKeyCheck: "3'888'648", vrfGammaSubgroupCheck: "3'904'683" }
+      : { strictVrfPublicKeyCheck: '1', vrfGammaSubgroupCheck: '1' };
+  return { file: 'config-network.properties', section: '[fork_heights]', props };
+}
+
+function withoutRemovedKeys(removeProps: CatapultVersionDef['removeProps'], keys: string[]) {
+  return (removeProps ?? []).map(p => ({ ...p, keys: p.keys.filter(k => !keys.includes(k)) }));
+}
 
 {
   const v3 = CATAPULT_VERSIONS.find((v) => v.id === 'v3')!;
@@ -3179,6 +3225,7 @@ const DEFAULT_BNL_SERVER_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-f
   CUSTOM_EXTRA_PATCH_DEFAULTS.push(...allDefaults.map((p) => ({ ...p, props: { ...p.props } })));
 
   customImages.forEach((image, i) => {
+    const vrf = imageHasVrfForkHeights(image);
     CATAPULT_VERSIONS.push({
       id: i === 0 ? 'custom' : `custom-${i + 1}`,
       serverImage: image,
@@ -3186,8 +3233,10 @@ const DEFAULT_BNL_SERVER_IMAGE = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-f
       configPatches: v3.configPatches,
       // postGen only: keeps the extra properties out of the shared mustache
       // templates so official v2/v3 runs on this machine are never affected.
-      postGenPatches: patchesByImage.get(image) ?? [],
-      removeProps: v3.removeProps,
+      // The VRF fork heights are fixed (not UI-editable), so they are added
+      // after the UI defaults above were collected.
+      postGenPatches: [...(patchesByImage.get(image) ?? []), ...(vrf ? [vrfForkHeightsPatch()] : [])],
+      removeProps: vrf ? withoutRemovedKeys(v3.removeProps, VRF_FORK_HEIGHT_KEYS) : v3.removeProps,
     });
   });
 
@@ -3294,15 +3343,21 @@ function officialNetworkVersion(basePreset: string): CatapultVersionDef | undefi
   const official = CATAPULT_VERSIONS.find(v => v.id === 'v3')!;
   if (['symbolplatform/symbol-server:gcc-1.0.3.9', 'symbol-server-patched:gcc-1.0.3.9'].includes(image))
     return structuredClone(official);
-  if (image !== 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg')
-    throw new Error('Unsupported mainnet/testnet server image. Select official V3 or BNL FPG.');
+  // The FPG image stays readable for nodes that already use it, but new
+  // selections are limited to DEFAULT_BNL_SERVER_IMAGE (see ConfigForm).
+  const legacyFpg = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg';
+  if (image !== DEFAULT_BNL_SERVER_IMAGE && image !== legacyFpg)
+    throw new Error(`Unsupported mainnet/testnet server image. Select official V3 or ${DEFAULT_BNL_SERVER_IMAGE}.`);
+  const vrf = imageHasVrfForkHeights(image);
+  if (!vrf)
+    broadcastLog(`[Network] ⚠️  ${image} lacks the official VRF fixes (strictVrfPublicKeyCheck / vrfGammaSubgroupCheck), which are active on ${basePreset}. Switch to ${DEFAULT_BNL_SERVER_IMAGE}.\n`);
+  const fixedKeys = ['chainFinalizationHeight', 'emptyBlockPolicy', 'emptyBlockHeartbeatInterval', ...(vrf ? VRF_FORK_HEIGHT_KEYS : [])];
   return {
-    ...structuredClone(official), id: 'custom-public-fpg', serverImage: image, needsOpenSslPatch: false,
-    removeProps: (official.removeProps ?? []).map(p => ({ ...p, keys: p.keys.filter(k =>
-      !['chainFinalizationHeight', 'emptyBlockPolicy', 'emptyBlockHeartbeatInterval'].includes(k)) })),
+    ...structuredClone(official), id: 'custom-public-bnl', serverImage: image, needsOpenSslPatch: false,
+    removeProps: withoutRemovedKeys(official.removeProps, fixedKeys),
     postGenPatches: [{ file: 'config-network.properties', section: '[chain]', props: {
       chainFinalizationHeight: '0', emptyBlockPolicy: 'normal', emptyBlockHeartbeatInterval: '86400s',
-    } }],
+    } }, ...(vrf ? [vrfForkHeightsPatch(basePreset)] : [])],
   };
 }
 
@@ -3343,15 +3398,18 @@ function resolveVersionInner(): CatapultVersionDef {
         return exact;
       }
 
-      // Keep existing non-FPG presets readable without offering them for new nodes.
-      const legacyImage = 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp';
-      if (img === legacyImage || img === 'nftdrive-bnl-catapult-server-patched:1.0.3.9-cf1-ebp') {
-        const base = CATAPULT_VERSIONS.find(v => v.serverImage === DEFAULT_BNL_SERVER_IMAGE)
-          ?? CATAPULT_VERSIONS.find(v => v.id === 'v3')!;
+      // Keep existing presets on earlier BNL images (cf1-ebp, cf1-ebp-fpg)
+      // readable without offering them for new nodes. They are built from V3
+      // so the VRF fork-height keys of 1.0.3.11 are stripped, not added.
+      const legacyImage = LEGACY_BNL_SERVER_IMAGES.find(l =>
+        img === l || img === `nftdrive-bnl-catapult-server-patched:${l.split(':')[1]}`);
+      if (legacyImage) {
+        const base = CATAPULT_VERSIONS.find(v => v.id === 'v3')!;
+        broadcastLog(`[resolveVersion] Legacy BNL image ${legacyImage}; ${DEFAULT_BNL_SERVER_IMAGE} is recommended\n`);
         return { ...structuredClone(base), id: 'custom-legacy-ebp', serverImage: legacyImage,
           needsOpenSslPatch: false, postGenPatches: builtinPatchesForImage(legacyImage),
-          removeProps: (base.removeProps ?? []).map(p => ({ ...p, keys: p.keys.filter(k =>
-            !['chainFinalizationHeight', 'emptyBlockPolicy', 'emptyBlockHeartbeatInterval'].includes(k)) })),
+          removeProps: withoutRemovedKeys(base.removeProps,
+            ['chainFinalizationHeight', 'emptyBlockPolicy', 'emptyBlockHeartbeatInterval']),
         };
       }
 
@@ -3397,7 +3455,7 @@ function resolveVersionInner(): CatapultVersionDef {
 // Called dynamically before config step; reads the actual server image tag.
 // ---------------------------------------------------------------------------
 async function ensurePatchedImage(version: CatapultVersionDef): Promise<string> {
-  if (version.id === 'custom-public-fpg') return version.serverImage;
+  if (version.id === 'custom-public-bnl') return version.serverImage;
   if (!version.needsOpenSslPatch) {
     broadcastLog(`[Setup] Version ${version.id}: OpenSSL patch not needed\n`);
     return '';
@@ -3521,7 +3579,7 @@ function rewriteGeneratedPresetImages(
     for (const key of ['symbolServerImage', 'symbolServerToolsImage']) {
       const cur = String(doc[key] ?? '');
       if (cur !== patchedTag && (
-        cur === baseImage || cur === 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg' ||
+        cur === baseImage || KNOWN_BNL_SERVER_IMAGES.includes(cur) ||
         cur.startsWith('symbolplatform/symbol-server:') ||
         cur.includes('-patched:')   // any previously-patched name (official or custom)
       )) {
@@ -3537,7 +3595,7 @@ function rewriteGeneratedPresetImages(
         for (const imgKey of ['serverImage', 'brokerImage']) {
           const cur = String(node[imgKey] ?? '');
           if (cur !== patchedTag && (
-            cur === baseImage || cur === 'nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg' ||
+            cur === baseImage || KNOWN_BNL_SERVER_IMAGES.includes(cur) ||
             cur.startsWith('symbolplatform/symbol-server:') ||
             cur.includes('-patched:')   // any previously-patched name (official or custom)
           )) {
@@ -3574,7 +3632,8 @@ function patchDockerComposeImages(
     // Replace ANY symbol-server image (patched or not) with the correct patched tag.
     // This catches both "symbolplatform/symbol-server:gcc-X.X.X.X"
     // and "symbol-server-patched:gcc-X.X.X.X" from previous runs.
-    const imageRegex = /image:\s*(symbolplatform\/symbol-server:[^\s]+|symbol-server-patched:[^\s]+|nftdrive\/bnl-catapult-server:1\.0\.3\.9-cf1-ebp-fpg(?=\s|$))/g;
+    const bnlImages = KNOWN_BNL_SERVER_IMAGES.map(i => i.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|');
+    const imageRegex = new RegExp(`image:\\s*(symbolplatform\\/symbol-server:[^\\s]+|symbol-server-patched:[^\\s]+|(?:${bnlImages})(?=\\s|$))`, 'g');
     const newContent = content.replace(imageRegex, (_match, oldImage: string) => {
       if (oldImage !== patchedTag) {
         broadcastLog(`[Patch] docker-compose.yml: ${oldImage} → ${patchedTag}\n`);
@@ -4813,8 +4872,8 @@ function backfillMosaicIds(targetDir: string, basePreset?: string): void {
 // ---------------------------------------------------------------------------
 function applySavedCustomConfigValues(targetDir: string, version: CatapultVersionDef): void {
   if (!version.postGenPatches?.length) return;
-  const values = version.id === 'custom-public-fpg'
-    ? { chainFinalizationHeight: '0', emptyBlockPolicy: 'normal', emptyBlockHeartbeatInterval: '86400s' }
+  const values = version.id === 'custom-public-bnl'
+    ? Object.assign({}, ...version.postGenPatches.map(p => p.props))
     : fs.existsSync(UI_META_PATH) ? parseJsonFile(UI_META_PATH).customConfigValues ?? {} : {};
   const roots: string[] = [];
   const nodes = path.join(targetDir, 'nodes');
@@ -5376,6 +5435,7 @@ function getOfficialForkHeightsFallback(basePreset: string): Record<string, stri
   if (basePreset === 'testnet') {
     return {
       uniqueAggregateTransactionHash: "2'742'000",
+      ...vrfForkHeightsPatch('testnet').props,
     };
   }
   if (basePreset === 'mainnet') {
@@ -5387,6 +5447,7 @@ function getOfficialForkHeightsFallback(basePreset: string): Record<string, stri
       skipSecretLockExpirations: "3'197'860, 3'197'866",
       forceSecretLockExpirations: "3'197'458, 3'197'781",
       uniqueAggregateTransactionHash: "4'759'100",
+      ...vrfForkHeightsPatch('mainnet').props,
     };
   }
   return {};
@@ -8899,7 +8960,7 @@ app.post('/api/commands/start', async (req, res) => {
           // cause version mismatches with the official chain.
           const IMAGE_KEYS = ['symbolServerImage', 'symbolRestImage', 'symbolServerToolsImage'] as const;
           for (const k of IMAGE_KEYS) {
-            if (k === 'symbolServerImage' && version.id === 'custom-public-fpg') continue;
+            if (k === 'symbolServerImage' && version.id === 'custom-public-bnl') continue;
             if (k in officialDoc) { delete (officialDoc as any)[k]; stripped = true; }
           }
 
