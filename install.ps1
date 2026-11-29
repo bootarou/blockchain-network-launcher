@@ -87,11 +87,11 @@ function Read-BnlBranch {
     Write-Host ''
     Write-Host '  1) BNL client                                  [branch: feat-empty-block-policy-cf]' -ForegroundColor Cyan
     Write-Host '     BNL 独自機能を追加した Catapult で動かす版です。' -ForegroundColor White
-    Write-Host '     - Catapult : nftdrive/bnl-catapult-server:1.0.3.9-cf1-ebp-fpg (BNL 版 1.0.3.9)' -ForegroundColor DarkGray
+    Write-Host '     - Catapult : nftdrive/bnl-catapult-server:1.0.3.11-cf1-ebp (BNL 版 1.0.3.11)' -ForegroundColor DarkGray
     Write-Host '                  公式 Catapult 1.0.3.9 / 1.0.3.7 / 1.0.3.6 も選べます' -ForegroundColor DarkGray
     Write-Host '     - 追加機能 : chainFinalizationHeight (ブロック生成を停止するチェーンの高さ)' -ForegroundColor DarkGray
     Write-Host '                  emptyBlockPolicy (空ブロック抑制: トランザクションが無い間のブロック生成を抑える)' -ForegroundColor DarkGray
-    Write-Host '                  FPG (ファイナライズ停止の修正機能)' -ForegroundColor DarkGray
+    Write-Host '                  公式 1.0.3.11 の VRF 修正と finalization 同期の修正' -ForegroundColor DarkGray
     Write-Host '     - 用途     : 独自ネットワーク (プライベート / データチェーン) の作成・参加、' -ForegroundColor DarkGray
     Write-Host '                  Symbol mainnet / testnet への参加' -ForegroundColor DarkGray
     Write-Host '     - BNL 独自の設定は自動で入ります。mainnet / testnet では公式と同じ動作になる値に固定されます。' -ForegroundColor DarkGray
