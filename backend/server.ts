@@ -2940,7 +2940,7 @@ interface CatapultVersionDef {
 const CATAPULT_VERSIONS: CatapultVersionDef[] = [
   {
     id: 'pqc',
-    serverImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl',
+    serverImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1',
     needsOpenSslPatch: false,   // PQC image bakes its own OpenSSL 3.6 deps
     // The PQC server is a 1.0.3.9 derivative, so it needs the same template
     // gap-fills as classic v3 (bootstrap 1.1.10 omits these properties).

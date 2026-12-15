@@ -34,9 +34,9 @@ export const CATAPULT_VERSIONS: CatapultVersionPreset[] = [
     id: 'pqc',
     label: 'PQC — BNL Post-Quantum Catapult 1.0.3.9-bnl',
     description: 'ML-DSA-44 signatures / ML-KEM-768 key exchange / iVRF block lottery / ML-DSA finality voting.',
-    symbolServerImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl',
-    symbolRestImage: 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl',
-    symbolServerToolsImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl',
+    symbolServerImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1',
+    symbolRestImage: 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1',
+    symbolServerToolsImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1',
     needsOpenSslPatch: false,
     configPatches: [
       {
@@ -853,9 +853,9 @@ export const DEFAULT_PRESET: PresetConfig = {
   nodeCertificateExpirationInDays: 375,
   certificateExpirationWarningInDays: 30,
 
-  symbolServerImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl',
-  symbolRestImage: 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl',
-  symbolServerToolsImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl',
+  symbolServerImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1',
+  symbolRestImage: 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1',
+  symbolServerToolsImage: 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1',
   symbolExplorerImage: 'symbolplatform/symbol-explorer:1.2.1',
   symbolFaucetImage: 'symbolplatform/symbol-faucet:1.0.1',
   symbolAgentImage: 'symbolplatform/symbol-agent:1.1.1',
