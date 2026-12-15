@@ -29,7 +29,7 @@ jobs:
           mkdir -p shared
           docker compose build
           docker compose up -d
-          curl --fail --silent --show-error --retry 25 --retry-connrefused --retry-delay 3 http://127.0.0.1:4000/api/status >/dev/null
+          curl --fail --silent --show-error --max-time 4 --retry 35 --retry-all-errors --retry-delay 3 http://127.0.0.1:4000/api/status >/dev/null
           curl -fsS -H 'Content-Type: application/json' --data '{"preset":"bootstrap","assembly":"dual","catapultVersion":"pqc","networkType":"privateTest","networkIdentifier":168,"networkName":"PQC RC1 isolated smoke","blockGenerationTargetTime":"5s","importanceGrouping":12,"votingSetGrouping":12}' http://127.0.0.1:4000/api/preset | jq -e '.success'
           export BNL_TEST_PASSWORD="$(openssl rand -hex 24)"
           echo "::add-mask::$BNL_TEST_PASSWORD"
@@ -56,7 +56,7 @@ jobs:
             sleep 4
           done
           curl -fsS -H 'Content-Type: application/json' --data '{"port":8090,"networkName":"PQC RC1 isolated smoke"}' http://127.0.0.1:4000/api/explorer/start | jq -e '.success'
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8090/config | jq -e '.endpoints.nodeWatch == "/api/explorer-proxy"'
+          curl -fsS --max-time 5 --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8090/config | jq -e '.endpoints.nodeWatch == "/api/explorer-proxy"'
           curl -fsS http://127.0.0.1:8090/chain/info | jq -e '(.height | tonumber) >= 2'
           echo 'RC1_LAUNCHER_EXPLORER_LIVE_REST_PASS'
       - name: Submit iVRF reservation and render it in Chromium
