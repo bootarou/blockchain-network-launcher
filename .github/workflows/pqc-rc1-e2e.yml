@@ -59,6 +59,22 @@ jobs:
           curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8090/config | jq -e '.endpoints.nodeWatch == "/api/explorer-proxy"'
           curl -fsS http://127.0.0.1:8090/chain/info | jq -e '(.height | tonumber) >= 2'
           echo 'RC1_LAUNCHER_EXPLORER_LIVE_REST_PASS'
+      - name: Submit iVRF reservation and render it in Chromium
+        run: |
+          set -euo pipefail
+          sdk_dir=$(mktemp -d)
+          git init -q "$sdk_dir"
+          git -C "$sdk_dir" fetch --no-tags --depth=1 https://github.com/bootarou/bnl-catapult-pqc.git 8f4fcefa29ad6b0f2eb8120dfec7403d8443d89a
+          git -C "$sdk_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$sdk_dir" rev-parse HEAD)" = 8f4fcefa29ad6b0f2eb8120dfec7403d8443d89a
+          npm --prefix "$sdk_dir/sdk/javascript" ci --ignore-scripts --no-audit --no-fund
+          npm --prefix "$sdk_dir" install --no-save --no-audit --no-fund playwright@1.57.0
+          "$sdk_dir/node_modules/.bin/playwright" install chromium
+          cp .github/tests/pqc-rc1-reservation.mjs "$sdk_dir/"
+          net_config=$(sudo find /opt/symbol-target/nodes -name config-network.properties -type f -print -quit)
+          test -n "$net_config"
+          sudo cat "$net_config" > "$sdk_dir/config-network.properties"
+          node "$sdk_dir/pqc-rc1-reservation.mjs" "$sdk_dir/config-network.properties"
       - name: Report sanitized service state on failure
         if: failure()
         run: |
