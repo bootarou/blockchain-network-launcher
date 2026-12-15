@@ -1,0 +1,73 @@
+name: PQC RC1 isolated release smoke
+on:
+  push:
+    branches: ['test/pqc-rc1-e2e']
+permissions:
+  contents: read
+concurrency:
+  group: pqc-rc1-isolated-test
+  cancel-in-progress: false
+jobs:
+  isolated-launcher:
+    if: github.repository == 'bootarou/blockchain-network-launcher'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Fetch exact test commit
+        run: |
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/bootarou/blockchain-network-launcher.git "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build and launch RC1 with a fresh private chain
+        env:
+          COMPOSE_BAKE: 'false'
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq)"
+          cp .env.example .env
+          mkdir -p shared
+          docker compose build
+          docker compose up -d
+          curl --fail --silent --show-error --retry 25 --retry-connrefused --retry-delay 3 http://127.0.0.1:4000/api/status >/dev/null
+          curl -fsS -H 'Content-Type: application/json' --data '{"preset":"bootstrap","assembly":"dual","catapultVersion":"pqc","networkType":"privateTest","networkIdentifier":168,"networkName":"PQC RC1 isolated smoke","blockGenerationTargetTime":"5s","importanceGrouping":12,"votingSetGrouping":12}' http://127.0.0.1:4000/api/preset | jq -e '.success'
+          export BNL_TEST_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$BNL_TEST_PASSWORD"
+          printf 'BNL_TEST_PASSWORD=%s\n' "$BNL_TEST_PASSWORD" >> "$GITHUB_ENV"
+          jq -nc '{password:env.BNL_TEST_PASSWORD,mode:"full"}' | curl -fsS -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:4000/api/commands/start
+          for attempt in $(seq 1 180); do
+            if curl -fsS --max-time 4 http://127.0.0.1:3000/chain/info 2>/dev/null | jq -e '(.height | tonumber) >= 2' >/dev/null; then
+              echo 'RC1_LAUNCHER_FRESH_CHAIN_PASS'
+              break
+            fi
+            if [ "$attempt" = 180 ]; then exit 1; fi
+            sleep 3
+          done
+          test "$(docker inspect -f '{{.Config.Image}}' rest-gateway)" = nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1
+          test "$(docker inspect -f '{{.Config.Image}}' api-node-0)" = nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1
+          echo 'RC1_RELEASE_IMAGE_SELECTION_PASS'
+      - name: Build and start Explorer through Launcher
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 850 -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:4000/api/explorer/build
+          for attempt in $(seq 1 170); do
+            if docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' pqc-catapult-explorer-rc1:d9c0d10 2>/dev/null | grep -Fxq d9c0d109c8db22d6a595b9bb2b0a3c6176315382; then break; fi
+            if [ "$attempt" = 170 ]; then exit 1; fi
+            sleep 4
+          done
+          curl -fsS -H 'Content-Type: application/json' --data '{"port":8090,"networkName":"PQC RC1 isolated smoke"}' http://127.0.0.1:4000/api/explorer/start | jq -e '.success'
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8090/config | jq -e '.endpoints.nodeWatch == "/api/explorer-proxy"'
+          curl -fsS http://127.0.0.1:8090/chain/info | jq -e '(.height | tonumber) >= 2'
+          echo 'RC1_LAUNCHER_EXPLORER_LIVE_REST_PASS'
+      - name: Report sanitized service state on failure
+        if: failure()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
+          curl -fsS --max-time 3 http://127.0.0.1:4000/api/status | jq '{state, phase}' || true
+      - name: Stop isolated manager
+        if: always()
+        run: |
+          if [ -f .env ]; then
+            curl -fsS --max-time 20 -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:4000/api/commands/stop >/dev/null || true
+            docker compose down || true
+          fi
