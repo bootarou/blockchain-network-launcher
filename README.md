@@ -83,24 +83,33 @@ Docker コンテナ 1 つを起動するだけで、PQC catapult ノードの設
 
 > 💡 **推奨**: ネイティブ Linux + Docker Engine（Docker Desktop 不要）
 
-## Windows へのインストール（WSL2）
+## 実験版 RC1 のインストール（Windows / WSL2、Linux、macOS）
 
-Windows では、`main` ブランチの `BNL-Setup.bat` から WSL2 の Ubuntu に導入できます（手順の詳細は `main` の [install-windows.md](https://github.com/bootarou/blockchain-network-launcher/blob/main/install-windows.md)）。
+このブランチは **新規テストチェーン専用の実験版 RC1** です。既存チェーンの
+データディレクトリを再利用しないでください。既存 BNL が動いている Docker 環境には
+共存させず、別の Docker 環境で試してください。Launcher は Docker ソケットを使用します。
+管理画面は初期設定のループバックのまま使い、外部公開しないでください。
 
-BNL の種類を聞かれたら **4) BNL PQC（試験用）** を選ぶと `feat-empty-block-policy`（PQC 版 + 空ブロック抑制）が入ります。PQC の基本版 `feat-PQC-custom-catapult` は選択肢に表示しないので、番号の代わりにブランチ名を入力してください。再実行時は、インストール済みのブランチが既定になります。
-
-macOS / Linux、または手動で Docker を操作する場合は、次の「クイックスタート」の手順を使います。
+Windows では WSL2 の Ubuntu を開き、Docker/Compose が使えることを確認してから
+下のコマンドを実行します。従来の Windows インストーラーの **4) BNL PQC（試験用）**
+は以前の PQC ブランチ用で、RC1 は入りません。
 
 ## クイックスタート（Docker）
 
-### 1. リポジトリをクローン
+### 1. RC1 ブランチを新しいフォルダーにクローン
 
 ```bash
-git clone https://github.com/bootarou/blockchain-network-launcher.git
-cd blockchain-network-launcher
+git clone --branch release/pqc-test-rc1 --single-branch https://github.com/bootarou/blockchain-network-launcher.git bnl-pqc-rc1
+cd bnl-pqc-rc1
+git branch --show-current # release/pqc-test-rc1
 ```
 
-### 2. 環境設定ファイルを作成（任意）
+新規の RC1 プリセットは、ノード・ツールに
+`nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1`、
+REST に `nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1` を使用します。
+Explorer は iVRF 予約を表示するソースの固定コミットからビルドします。
+
+### 2. 環境設定ファイルを作成
 
 ```bash
 cp .env.example .env

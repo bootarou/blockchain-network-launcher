@@ -1640,12 +1640,12 @@ app.get('/api/explorer/namespace-id', (req, res) => {
 // =============================================================================
 // Explorer: Docker image build & container lifecycle
 // =============================================================================
-const EXPLORER_IMAGE = 'pqc-catapult-explorer-local';
-const EXPLORER_CONTAINER = 'symbol-explorer';
+const EXPLORER_IMAGE = 'pqc-catapult-explorer-rc1:d9c0d10';
+const EXPLORER_CONTAINER = 'symbol-explorer-pqc-rc1';
 // PQC explorer: displays iVRF block proofs and uses the PQC symbol-sdk
 // (pqc-catapult-sdk-v2, pulled from GitHub during the image build).
 const EXPLORER_REPO = 'https://github.com/bootarou/pqc-catapult-explorer.git';
-const EXPLORER_BRANCH = 'feat-pqc';
+const EXPLORER_REVISION = 'd9c0d109c8db22d6a595b9bb2b0a3c6176315382';
 let explorerBuildStatus: 'none' | 'building' | 'built' | 'error' = 'none';
 let explorerBuildErrorMessage = '';
 /** Network name displayed in the Explorer header (persisted across restarts) */
@@ -1696,22 +1696,17 @@ app.post('/api/explorer/build', async (_req, res) => {
   }
   explorerBuildStatus = 'building';
   explorerBuildErrorMessage = '';
-  broadcastLog(`[Explorer] Building image from ${EXPLORER_REPO} (${EXPLORER_BRANCH} branch) ...\n`);
+  broadcastLog(`[Explorer] Building image from ${EXPLORER_REPO} (${EXPLORER_REVISION}) ...\n`);
   broadcast('EXPLORER_STATUS', { status: 'building' });
 
-  // The main branch does not contain a Dockerfile (it's designed for GitHub
-  // Pages), so we generate one on the fly that clones the main branch and
-  // performs the build inside the container.
+  // Generate a Dockerfile from the tested Explorer revision, not a moving branch.
   const dockerfile = [
-    // --- Stage 1: shallow clone (cache-busted on branch tip changes) ---
-    // Docker cannot see remote branch updates, so pin the clone layer to the
-    // current branch tip via the GitHub refs API.
+    // --- Stage 1: fetch the immutable Explorer source revision ---
     'FROM node:lts-alpine AS src',
     'RUN apk add --no-cache git',
-    `ADD ${EXPLORER_REPO.replace(/^https:\/\/github\.com\//, 'https://api.github.com/repos/').replace(/\.git$/, '')}/git/refs/heads/${EXPLORER_BRANCH} /tmp/explorer-ref.json`,
-    `RUN git clone --branch ${EXPLORER_BRANCH} --depth 1 ${EXPLORER_REPO} /src`,
+    `RUN git init -q /src && git -C /src fetch --depth 1 ${EXPLORER_REPO} ${EXPLORER_REVISION} && git -C /src checkout --detach FETCH_HEAD && test "$(git -C /src rev-parse HEAD)" = "${EXPLORER_REVISION}" && rm -rf /src/.git`,
     // --- Stage 2: build ---
-    // Copy the manifests first so `npm install` (the slowest step: PQC SDK
+    // Copy the manifests first so `npm ci` (the slowest step: PQC SDK
     // fetch + TypeScript build + native modules) is only re-run when the
     // dependencies actually change; source-only pushes reuse the cached layer.
     'FROM node:lts-alpine AS builder',
@@ -1719,7 +1714,7 @@ app.post('/api/explorer/build', async (_req, res) => {
     'ENV NODE_OPTIONS="--dns-result-order=ipv4first --openssl-legacy-provider"',
     'WORKDIR /app',
     'COPY --from=src /src/package.json /src/package-lock.json ./',
-    'RUN npm install --no-audit --no-fund',
+    'RUN npm ci --no-audit --no-fund',
     'COPY --from=src /src .',
     // GitHub Pages uses publicPath '/explorer-smd/' but Docker serves from '/'
     "RUN sed -i \"s|'/explorer-smd/'|'/'|\" vue.config.js",
@@ -1761,6 +1756,7 @@ srv.listen(4000);console.log("Explorer proxy on 4000, original on 4001");
 PROXYEOF`,
     '',
     'FROM node:lts-alpine AS runner',
+    `LABEL org.opencontainers.image.revision="${EXPLORER_REVISION}"`,
     'WORKDIR /app',
     'COPY --from=builder /app /app',
     'EXPOSE 4000',
@@ -2434,7 +2430,7 @@ app.get('/api/images', async (_req, res) => {
           img.repository.includes('symbol') ||
           img.repository.includes('catapult') ||
           img.repository.includes('mongo') ||
-          img.repository === EXPLORER_IMAGE,
+          img.fullName === EXPLORER_IMAGE,
       );
 
     res.json({ images });
