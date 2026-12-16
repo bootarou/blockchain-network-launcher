@@ -1,0 +1,79 @@
+name: PQC fresh chain defaults
+on:
+  push:
+    branches: [test/pqc-fresh-defaults, release/pqc-test-rc1]
+    paths: ['backend/**', 'frontend/**', 'Dockerfile', 'docker-compose.yml', '.github/workflows/pqc-fresh-defaults.yml']
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_BAKE: 'false'
+    steps:
+      - name: Check out exact revision
+        run: |
+          set -euo pipefail
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/bootarou/blockchain-network-launcher.git "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build Launcher and type-check frontend
+        run: |
+          set -euo pipefail
+          test -z "$(docker ps -aq)"
+          cp .env.example .env
+          docker compose build
+          image=$(docker compose images -q symbol-manager)
+          if [ -z "$image" ]; then image="$(basename "$PWD")-symbol-manager"; fi
+          docker image inspect "$image" >/dev/null
+          printf 'BNL_MANAGER_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          docker run --rm --entrypoint /app/frontend/node_modules/.bin/tsc -w /app/frontend "$image" --noEmit -p tsconfig.json
+      - name: Refuse a new chain on a small filesystem
+        run: |
+          set -euo pipefail
+          docker run -d --name bnl-pqc-low-space --tmpfs /low-space:size=512m -e TARGET_DIR=/low-space -p 127.0.0.1:14000:4000 "$BNL_MANAGER_IMAGE"
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:14000/api/status >/dev/null
+          result=$(curl -sS -o /tmp/pqc-low-space.json -w '%{http_code}' -H 'Content-Type: application/json' --data '{"password":"temporary-local-fixture","mode":"full"}' http://127.0.0.1:14000/api/commands/start)
+          test "$result" = 507
+          jq -e '.error | contains("SYMBOL_TARGET_DIR")' /tmp/pqc-low-space.json
+          docker exec bnl-pqc-low-space sh -c 'test -z "$(ls -A /low-space)"'
+          docker rm -f bnl-pqc-low-space
+      - name: Generate and start a fresh PQC chain from omitted defaults
+        run: |
+          set -euo pipefail
+          docker compose up -d
+          curl -fsS --retry 40 --retry-all-errors --retry-delay 2 http://127.0.0.1:4000/api/status >/dev/null
+          curl -fsS -H 'Content-Type: application/json' --data '{"preset":"bootstrap","assembly":"dual","catapultVersion":"pqc","networkType":"privateTest","networkIdentifier":168,"networkName":"RC1 defaults smoke"}' http://127.0.0.1:4000/api/preset | jq -e '.success'
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          jq -nc --arg p "$password" '{password:$p,mode:"full"}' | curl -fsS -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:4000/api/commands/start | jq -e '.success'
+          for attempt in $(seq 1 150); do
+            if curl -fsS --max-time 3 http://127.0.0.1:3000/chain/info 2>/dev/null | jq -e '(.height | tonumber) >= 2' >/dev/null; then break; fi
+            if [ "$attempt" = 150 ]; then exit 1; fi
+            sleep 3
+          done
+          curl -fsS http://127.0.0.1:3000/node/health | jq -e '.status.apiNode == "up" and .status.db == "up"'
+          curl -fsS http://127.0.0.1:3000/network/properties | jq -e '.chain.blockGenerationTargetTime == "30s" and (.chain.maxTransactionsPerBlock | gsub("\u0027";"") | tonumber) == 1000 and (.chain.votingSetGrouping | tonumber) == 720 and (.chain.importanceGrouping | tonumber) == 720 and (.chain | has("maxBlockCacheSize") | not)'
+          node=node
+          if docker container inspect api-node-0 >/dev/null 2>&1; then node=api-node-0; fi
+          docker exec "$node" grep -Fx 'enableVoting = true' /symbol-workdir/server-config/resources/config-finalization.properties
+          test "$(docker inspect -f '{{.Config.Image}}' "$node")" = 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1'
+          test "$(docker inspect -f '{{.Config.Image}}' rest-gateway)" = 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1'
+          echo 'PQC_FRESH_DEFAULTS_VERIFIED'
+      - name: Report service status
+        if: failure()
+        run: |
+          docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
+          if docker inspect symbol-manager >/dev/null 2>&1; then
+            docker logs --tail 200 symbol-manager 2>&1 | grep -viE 'password|secret|token|encrypted:|privatekey' | grep -iE 'Step|Error|health|Warn|Fatal|exception' | tail -45 || true
+          fi
+      - name: Stop isolated test services
+        if: always()
+        run: |
+          docker rm -f bnl-pqc-low-space >/dev/null 2>&1 || true
+          if [ -f .env ]; then
+            curl -fsS --max-time 15 -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:4000/api/commands/stop >/dev/null || true
+            docker compose down
+          fi

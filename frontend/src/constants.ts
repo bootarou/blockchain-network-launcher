@@ -223,7 +223,6 @@ export interface PresetConfig {
   maxRollbackBlocks: number;
   maxDifficultyBlocks: number;
   maxTransactionsPerBlock: number;
-  maxBlockCacheSize: string;
   totalChainImportance: string;
   initialCurrencyAtomicUnits: string;
   maxMosaicAtomicUnits: string;
@@ -400,7 +399,6 @@ export const CATEGORIES: CategoryMeta[] = [
       { key: 'maxRollbackBlocks', label: 'Max Rollback Blocks', type: 'number', description: '最大ロールバック数(0=ファイナリティ有効)', min: 0 },
       { key: 'maxDifficultyBlocks', label: 'Max Difficulty Blocks', type: 'number', description: '難易度計算ブロック数', min: 1 },
       { key: 'maxTransactionsPerBlock', label: 'Max Txns / Block', type: 'number', description: 'ブロックあたり最大トランザクション数', min: 1 },
-      { key: 'maxBlockCacheSize', label: 'Max Block Cache', type: 'text', description: 'キャッシュメモリ上限', placeholder: '10MB' },
       { key: 'totalChainImportance', label: 'Total Chain Importance', type: 'text', description: '⚠️ ネットワーク全体インポータンス。nemesis ブロック生成時の harvesting outflows ÷ この値が 10 の冪乗（1, 10, 100…）でなければ起動不可。デフォルト値推奨。変更には Full Reset が必要。' },
       { key: 'initialCurrencyAtomicUnits', label: 'Initial Supply', type: 'text', description: '初期通貨供給量(atomic)' },
       { key: 'maxMosaicAtomicUnits', label: 'Max Mosaic Units', type: 'text', description: 'モザイク供給最大値' },
@@ -826,7 +824,7 @@ export const PRESET_OVERRIDES: Record<string, Partial<PresetConfig>> = {
     minVoterBalance: "50'000", votingSetGrouping: 720,
     harvestBeneficiaryPercentage: 25, harvestNetworkPercentage: 5, harvestNetworkFeeSinkAddress: '',
     maxTransactionsPerAggregate: 100, maxCosignaturesPerAggregate: 25,
-    maxTransactionsPerBlock: 6000, blockGenerationTargetTime: '30s',
+    maxTransactionsPerBlock: 1000, blockGenerationTargetTime: '30s',
     importanceGrouping: 720, maxRollbackBlocks: 0, maxDifficultyBlocks: 60,
     maxVotingKeysPerAccount: 3, minVotingKeyLifetime: 28, maxVotingKeyLifetime: 720,
     maxMosaicsPerAccount: 1000, maxMosaicDuration: '3650d', maxMosaicDivisibility: 6,
@@ -865,7 +863,7 @@ export const DEFAULT_PRESET: PresetConfig = {
   maxBlockFutureTime: '500ms',
   importanceGrouping: 720, importanceActivityPercentage: 5,
   maxRollbackBlocks: 0, maxDifficultyBlocks: 60,
-  maxTransactionsPerBlock: 6000, maxBlockCacheSize: '10MB',
+  maxTransactionsPerBlock: 1000,
   totalChainImportance: "15'000'000",
   initialCurrencyAtomicUnits: "8'998'999'998'000'000",
   maxMosaicAtomicUnits: "9'000'000'000'000'000",

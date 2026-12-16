@@ -133,7 +133,6 @@ export function configToYaml(config: PresetConfig): string {
     defaultDynamicFeeMultiplier: config.defaultDynamicFeeMultiplier,
     maxTransactionLifetime: config.maxTransactionLifetime,
     maxTransactionsPerBlock: config.maxTransactionsPerBlock,
-    maxBlockCacheSize: config.maxBlockCacheSize,
     maxMosaicAtomicUnits: config.maxMosaicAtomicUnits,
     totalChainImportance: config.totalChainImportance,
     minHarvesterBalance: config.minHarvesterBalance,
@@ -249,7 +248,7 @@ export function configToYaml(config: PresetConfig): string {
     'importanceGrouping', 'importanceActivityPercentage',
     'maxRollbackBlocks', 'maxDifficultyBlocks',
     'defaultDynamicFeeMultiplier', 'maxTransactionLifetime',
-    'maxTransactionsPerBlock', 'maxBlockCacheSize',
+    'maxTransactionsPerBlock',
     'maxMosaicAtomicUnits', 'totalChainImportance',
     'initialCurrencyAtomicUnits',
     'minHarvesterBalance', 'maxHarvesterBalance',
@@ -652,9 +651,6 @@ export function networkPropertiesToConfig(
     defaultDynamicFeeMultiplier: restVal(chain.defaultDynamicFeeMultiplier),
     maxTransactionLifetime: chain.maxTransactionLifetime,
     maxTransactionsPerBlock: restVal(chain.maxTransactionsPerBlock),
-    maxBlockCacheSize: chain.maxBlockCacheSize
-      ? stripApostrophes(String(chain.maxBlockCacheSize))
-      : undefined,
     maxMosaicAtomicUnits: chain.maxMosaicAtomicUnits
       ? stripApostrophes(String(chain.maxMosaicAtomicUnits))
       : undefined,

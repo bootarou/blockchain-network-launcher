@@ -568,7 +568,7 @@ function flatConfigToBootstrapPreset(flat: Record<string, unknown>): Record<stri
     'importanceGrouping', 'importanceActivityPercentage',
     'maxRollbackBlocks', 'maxDifficultyBlocks',
     'defaultDynamicFeeMultiplier', 'maxTransactionLifetime',
-    'maxTransactionsPerBlock', 'maxBlockCacheSize',
+    'maxTransactionsPerBlock',
     'maxMosaicAtomicUnits', 'totalChainImportance',
     'minHarvesterBalance', 'maxHarvesterBalance',
     'minVoterBalance', 'votingSetGrouping', 'maxVotingKeysPerAccount',
@@ -700,7 +700,7 @@ function flatConfigToBootstrapPreset(flat: Record<string, unknown>): Record<stri
     'importanceGrouping', 'importanceActivityPercentage',
     'maxRollbackBlocks', 'maxDifficultyBlocks',
     'defaultDynamicFeeMultiplier', 'maxTransactionLifetime',
-    'maxTransactionsPerBlock', 'maxBlockCacheSize',
+    'maxTransactionsPerBlock',
     'maxMosaicAtomicUnits', 'totalChainImportance',
     'initialCurrencyAtomicUnits',
     'minHarvesterBalance', 'maxHarvesterBalance',
@@ -995,6 +995,13 @@ app.get('/api/preset', (req, res) => {
             } else if (/^\d+$/.test(rawId)) {
               flat.networkIdentifier = parseInt(rawId, 10);
             }
+          }
+
+          // Missing fields in older saved presets must not pick up fresh-chain UI defaults.
+          for (const key of ['blockGenerationTargetTime', 'maxTransactionsPerBlock', 'importanceGrouping', 'votingSetGrouping']) {
+            if (flat[key] !== undefined && flat[key] !== null && flat[key] !== '') continue;
+            const value = cfgContent.split(/\r?\n/).find((line) => line.startsWith(key + ' = '))?.split(' = ')[1]?.trim();
+            if (value) flat[key] = key === 'blockGenerationTargetTime' ? value : Number(value.replace(/'/g, ''));
           }
 
           // generationHashSeed — bootstrap rewrites this during nemesis generation.
@@ -8140,11 +8147,15 @@ app.post('/api/commands/start', async (req, res) => {
     // Read preset and assembly from .ui-meta.json (or fall back to YAML)
     let basePreset = 'bootstrap';
     let assembly = 'dual';
+    let sourceNodeUrl = '';
+    let requestedCatapultVersion = 'pqc';
     try {
       if (fs.existsSync(UI_META_PATH)) {
         const meta = JSON.parse(fs.readFileSync(UI_META_PATH, 'utf-8'));
         if (meta.preset) basePreset = String(meta.preset);
         if (meta.assembly) assembly = String(meta.assembly);
+        sourceNodeUrl = String(meta.sourceNodeUrl ?? '').trim();
+        requestedCatapultVersion = String(meta.catapultVersion ?? 'pqc');
       } else {
         // Fallback: read from YAML (legacy flat format)
         const presetPath = path.join(SHARED_DIR, 'custom-preset.yml');
@@ -8186,6 +8197,37 @@ app.post('/api/commands/start', async (req, res) => {
     } else {
       // Auto-detect
       startMode = (dataExists && generatedPresetExists && composeExists) ? 'restart' : 'full';
+    }
+
+    // Apply defaults only to a genuinely fresh private PQC chain. Restores,
+    // joins, and existing targets keep their original consensus settings.
+    if (startMode === 'full' && basePreset === 'bootstrap' && requestedCatapultVersion === 'pqc'
+      && !sourceNodeUrl && !fs.existsSync(SEED_DIR) && fs.readdirSync(TARGET_DIR).length === 0) {
+      const doc = (fs.existsSync(PRESET_PATH) ? yaml.load(fs.readFileSync(PRESET_PATH, 'utf-8')) : {}) as Record<string, unknown>;
+      if (doc && typeof doc === 'object' && !doc.sourceNodeUrl && !doc._sourceNodeUrl
+        && (!doc.symbolServerImage || doc.symbolServerImage === CATAPULT_VERSIONS[0].serverImage)) {
+        const freeBytes = fs.statfsSync(TARGET_DIR, { bigint: true });
+        const availableGiB = Number(freeBytes.bavail * freeBytes.bsize) / 1024 ** 3;
+        if (availableGiB < 10) {
+          isStartSequenceInFlight = false;
+          return res.status(507).json({ error: `PQC chain data storage has only ${availableGiB.toFixed(1)} GiB free. Set SYMBOL_TARGET_DIR to a fresh data directory on a filesystem with at least 10 GiB free, recreate Launcher with that mount, then retry. 100 GiB or more is recommended for sustained use.` });
+        }
+        const network = (doc.networkProperties ??= {}) as Record<string, unknown>;
+        const chain = (network.chain ??= {}) as Record<string, unknown>;
+        for (const [key, value] of Object.entries({
+          blockGenerationTargetTime: '30s', maxTransactionsPerBlock: 1000,
+          importanceGrouping: 720, votingSetGrouping: 720,
+        })) {
+          if (chain[key] === undefined && doc[key] === undefined) chain[key] = value;
+        }
+        if (assembly === 'dual' && doc.nodes === undefined) {
+          doc.nodes = [{ voting: true, roles: 'Peer,Api,Voting' }];
+        }
+        // maxBlockCacheSize is not a Catapult block/cache limit.
+        delete chain.maxBlockCacheSize;
+        delete doc.maxBlockCacheSize;
+        fs.writeFileSync(PRESET_PATH, yaml.dump(doc, { lineWidth: 120, noRefs: true }), 'utf8');
+      }
     }
 
     broadcastLog(`[System] TARGET_DIR = ${TARGET_DIR}\n`);
