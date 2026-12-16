@@ -491,9 +491,14 @@ function flatConfigToBootstrapPreset(flat: Record<string, unknown>): Record<stri
   doc.privateKeySecurityMode = flat.privateKeySecurityMode;
 
   // ── Docker images ──
-  if (flat.symbolServerImage) doc.symbolServerImage = flat.symbolServerImage;
-  if (flat.symbolRestImage) doc.symbolRestImage = flat.symbolRestImage;
-  if (flat.symbolServerToolsImage) doc.symbolServerToolsImage = flat.symbolServerToolsImage;
+  const pqcDefault = String(flat.preset ?? 'bootstrap') === 'bootstrap'
+    && String(flat.catapultVersion ?? 'pqc') === 'pqc';
+  const serverImage = flat.symbolServerImage || (pqcDefault ? 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1' : undefined);
+  const restImage = flat.symbolRestImage || (pqcDefault ? 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1' : undefined);
+  const toolsImage = flat.symbolServerToolsImage || (pqcDefault ? serverImage : undefined);
+  if (serverImage) doc.symbolServerImage = serverImage;
+  if (restImage) doc.symbolRestImage = restImage;
+  if (toolsImage) doc.symbolServerToolsImage = toolsImage;
   // Note: symbolExplorerImage, symbolFaucetImage, symbolAgentImage are intentionally
   // NOT written to the bootstrap preset. Explorer is managed by ExplorerManager
   // (bootarou/explorer-smd build), not via the official symbolplatform image.

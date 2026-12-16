@@ -44,7 +44,10 @@ jobs:
             sleep 3
           done
           test "$(docker inspect -f '{{.Config.Image}}' rest-gateway)" = nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1
-          test "$(docker inspect -f '{{.Config.Image}}' api-node-0)" = nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1
+          node_container=node
+          if docker container inspect api-node-0 >/dev/null 2>&1; then node_container=api-node-0; fi
+          test "$(docker inspect -f '{{.Config.Image}}' "$node_container")" = nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1
+          test "$(docker inspect -f '{{.Config.Image}}' broker)" = nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1
           echo 'RC1_RELEASE_IMAGE_SELECTION_PASS'
       - name: Build and start Explorer through Launcher
         run: |
