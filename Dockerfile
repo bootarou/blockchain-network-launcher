@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y \
     "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian \
     $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null \
     && apt-get update \
-    && apt-get install -y docker-ce-cli docker-compose-plugin \
+    && apt-get install -y docker-ce-cli docker-compose-plugin docker-buildx-plugin \
     && rm -rf /var/lib/apt/lists/*
 
 # symbol-bootstrap calls the legacy "docker-compose" binary (with hyphen).
@@ -39,13 +39,13 @@ RUN printf '#!/bin/sh\nexec docker compose "$@"\n' > /usr/local/bin/docker-compo
 #   docker compose build --build-arg SYMBOL_BOOTSTRAP_REPO=... --build-arg SYMBOL_BOOTSTRAP_BRANCH=...
 ARG SYMBOL_BOOTSTRAP_REPO=https://github.com/bootarou/symbol-bootstrap.git
 ARG SYMBOL_BOOTSTRAP_BRANCH=pqc-bootstrap
-# Cache-bust: docker cannot see remote branch updates, so pin the clone layer
-# to the current branch tip. When the branch moves, this ADD's content changes
-# and the layers below rebuild. (Only meaningful for the default GitHub repo;
-# override builds can pass --no-cache instead.)
-ADD https://api.github.com/repos/bootarou/symbol-bootstrap/git/refs/heads/${SYMBOL_BOOTSTRAP_BRANCH} /tmp/symbol-bootstrap-ref.json
+# Pin the Bootstrap source. A remote Docker ADD can fail on unauthenticated API limits.
+ARG SYMBOL_BOOTSTRAP_COMMIT=3e98d32650d775dcde625f7b2b21da2b30465e5e
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/* \
-    && git clone --branch "${SYMBOL_BOOTSTRAP_BRANCH}" --depth 1 "${SYMBOL_BOOTSTRAP_REPO}" /opt/symbol-bootstrap \
+    && git init -q /opt/symbol-bootstrap \
+    && git -C /opt/symbol-bootstrap fetch --depth 1 "${SYMBOL_BOOTSTRAP_REPO}" "${SYMBOL_BOOTSTRAP_COMMIT}" \
+    && git -C /opt/symbol-bootstrap checkout --detach FETCH_HEAD \
+    && test "$(git -C /opt/symbol-bootstrap rev-parse HEAD)" = "${SYMBOL_BOOTSTRAP_COMMIT}" \
     && cd /opt/symbol-bootstrap \
     && npm install --omit=dev --no-audit --no-fund \
     && chmod +x /opt/symbol-bootstrap/bin/run \

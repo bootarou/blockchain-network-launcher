@@ -5,6 +5,7 @@ import { spawn, execSync, type ChildProcess } from 'child_process';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 import crypto from 'crypto';
 import yaml from 'js-yaml';
 import archiver from 'archiver';
@@ -491,9 +492,14 @@ function flatConfigToBootstrapPreset(flat: Record<string, unknown>): Record<stri
   doc.privateKeySecurityMode = flat.privateKeySecurityMode;
 
   // ── Docker images ──
-  if (flat.symbolServerImage) doc.symbolServerImage = flat.symbolServerImage;
-  if (flat.symbolRestImage) doc.symbolRestImage = flat.symbolRestImage;
-  if (flat.symbolServerToolsImage) doc.symbolServerToolsImage = flat.symbolServerToolsImage;
+  const pqcDefault = String(flat.preset ?? 'bootstrap') === 'bootstrap'
+    && String(flat.catapultVersion ?? 'pqc') === 'pqc';
+  const serverImage = flat.symbolServerImage || (pqcDefault ? 'nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1' : undefined);
+  const restImage = flat.symbolRestImage || (pqcDefault ? 'nftdrive/bnl-catapult-rest-pqc:2.4.3-bnl-pqc-rc.1' : undefined);
+  const toolsImage = flat.symbolServerToolsImage || (pqcDefault ? serverImage : undefined);
+  if (serverImage) doc.symbolServerImage = serverImage;
+  if (restImage) doc.symbolRestImage = restImage;
+  if (toolsImage) doc.symbolServerToolsImage = toolsImage;
   // Note: symbolExplorerImage, symbolFaucetImage, symbolAgentImage are intentionally
   // NOT written to the bootstrap preset. Explorer is managed by ExplorerManager
   // (bootarou/explorer-smd build), not via the official symbolplatform image.
@@ -1699,8 +1705,29 @@ app.post('/api/explorer/build', async (_req, res) => {
   broadcastLog(`[Explorer] Building image from ${EXPLORER_REPO} (${EXPLORER_REVISION}) ...\n`);
   broadcast('EXPLORER_STATUS', { status: 'building' });
 
+  const explorerProxy = `const http=require("http");
+const MH=process.env.PROXY_HOST||"symbol-manager";
+const MP=+(process.env.PROXY_PORT||4000);
+const RH=process.env.REST_HOST||"rest-gateway";
+const RP=+(process.env.REST_PORT||3000);
+const RE=/^\\\/(ws|node|chain|blocks?|transactions?|transactionStatus|accounts?|mosaics?|namespaces?|metadata|receipts|statements|finalization|network|multisig|restrictions?|lock|secretlock|hashlock)(\\\/|$|\\?)/;
+const RE_PROXY=/^\\\/api\\\/explorer-proxy(\\\/|$|\\?)/;
+require("./_server");
+function normalizePath(url){var n=(url||"").replace(/^\\\/explorer-smd(?=\\\/|$)/,"");return n||"/"}
+function px(h,p,q,r,path,x){var o={hostname:h,port:p,path:path,method:q.method,headers:Object.assign({},q.headers,x||{})};var c=http.request(o,function(s){if(4001===p&&(/text\\\/html/.test(s.headers["content-type"]||"")||"/config"===path)){s.headers["cache-control"]="no-cache"}r.writeHead(s.statusCode,s.headers);s.pipe(r)});c.on("error",function(){r.writeHead(502);r.end("Bad Gateway")});q.pipe(c)}
+// The SPA router (history mode) uses the same paths as the REST API
+// (/blocks/1 is both a page and an endpoint). Browser NAVIGATIONS send
+// Accept: text/html and get the SPA; API clients (SPA-internal axios,
+// curl, SDKs) do not, and get the REST proxy.
+function isHtmlNav(q){return "GET"===q.method&&/text\\\/html/.test(q.headers.accept||"")}
+var srv=http.createServer(function(q,r){var u=normalizePath(q.url);RE_PROXY.test(u)?px(MH,MP,q,r,u,{"x-forwarded-host":q.headers.host}):(RE.test(u)&&!isHtmlNav(q))?px(RH,RP,q,r,u):px("127.0.0.1",4001,q,r,u)});
+srv.on("upgrade",function(q,s){var u=normalizePath(q.url);var targetHost=RE.test(u)?RH:MH;var targetPort=RE.test(u)?RP:MP;var o={hostname:targetHost,port:targetPort,path:u,method:q.method,headers:q.headers};var p=http.request(o);p.on("upgrade",function(r,ps){var h="HTTP/1.1 101 Switching Protocols\\r\\n";Object.keys(r.headers).forEach(function(k){h+=k+": "+r.headers[k]+"\\r\\n"});h+="\\r\\n";s.write(h);ps.pipe(s);s.pipe(ps)});p.on("error",function(){s.end()});p.end()});
+srv.listen(4000);console.log("Explorer proxy on 4000, original on 4001");`;
+
   // Generate a Dockerfile from the tested Explorer revision, not a moving branch.
   const dockerfile = [
+    'FROM scratch AS proxy',
+    'COPY explorer-proxy.js /server.js',
     // --- Stage 1: fetch the immutable Explorer source revision ---
     'FROM node:lts-alpine AS src',
     'RUN apk add --no-cache git',
@@ -1734,26 +1761,7 @@ app.post('/api/explorer/build', async (_req, res) => {
     // Ensure /config is served as JSON so Axios parses window.globalConfig.
     // Without this, explorer falls back to bundled defaults and can call wrong APIs.
     "RUN sed -i \"s#let mimeType = mime.lookup(fileUrl) || mime.lookup(ext) || 'application/octet-stream';#let mimeType = ('/config' === fileUrl) ? 'application/json' : (mime.lookup(fileUrl) || mime.lookup(ext) || 'application/octet-stream');#\" _server.js",
-    `RUN cat > server.js << 'PROXYEOF'
-const http=require("http");
-const MH=process.env.PROXY_HOST||"symbol-manager";
-const MP=+(process.env.PROXY_PORT||4000);
-const RH=process.env.REST_HOST||"rest-gateway";
-const RP=+(process.env.REST_PORT||3000);
-const RE=/^\\\/(ws|node|chain|blocks?|transactions?|transactionStatus|accounts?|mosaics?|namespaces?|metadata|receipts|statements|finalization|network|multisig|restrictions?|lock|secretlock|hashlock)(\\\/|$|\\?)/;
-const RE_PROXY=/^\\\/api\\\/explorer-proxy(\\\/|$|\\?)/;
-require("./_server");
-function normalizePath(url){var n=(url||"").replace(/^\\\/explorer-smd(?=\\\/|$)/,"");return n||"/"}
-function px(h,p,q,r,path,x){var o={hostname:h,port:p,path:path,method:q.method,headers:Object.assign({},q.headers,x||{})};var c=http.request(o,function(s){if(4001===p&&(/text\\\/html/.test(s.headers["content-type"]||"")||"/config"===path)){s.headers["cache-control"]="no-cache"}r.writeHead(s.statusCode,s.headers);s.pipe(r)});c.on("error",function(){r.writeHead(502);r.end("Bad Gateway")});q.pipe(c)}
-// The SPA router (history mode) uses the same paths as the REST API
-// (/blocks/1 is both a page and an endpoint). Browser NAVIGATIONS send
-// Accept: text/html and get the SPA; API clients (SPA-internal axios,
-// curl, SDKs) do not, and get the REST proxy.
-function isHtmlNav(q){return "GET"===q.method&&/text\\\/html/.test(q.headers.accept||"")}
-var srv=http.createServer(function(q,r){var u=normalizePath(q.url);RE_PROXY.test(u)?px(MH,MP,q,r,u,{"x-forwarded-host":q.headers.host}):(RE.test(u)&&!isHtmlNav(q))?px(RH,RP,q,r,u):px("127.0.0.1",4001,q,r,u)});
-srv.on("upgrade",function(q,s){var u=normalizePath(q.url);var targetHost=RE.test(u)?RH:MH;var targetPort=RE.test(u)?RP:MP;var o={hostname:targetHost,port:targetPort,path:u,method:q.method,headers:q.headers};var p=http.request(o);p.on("upgrade",function(r,ps){var h="HTTP/1.1 101 Switching Protocols\\r\\n";Object.keys(r.headers).forEach(function(k){h+=k+": "+r.headers[k]+"\\r\\n"});h+="\\r\\n";s.write(h);ps.pipe(s);s.pipe(ps)});p.on("error",function(){s.end()});p.end()});
-srv.listen(4000);console.log("Explorer proxy on 4000, original on 4001");
-PROXYEOF`,
+    'COPY --from=proxy /server.js /app/server.js',
     '',
     'FROM node:lts-alpine AS runner',
     `LABEL org.opencontainers.image.revision="${EXPLORER_REVISION}"`,
@@ -1763,18 +1771,37 @@ PROXYEOF`,
     'CMD ["npm", "start"]',
   ].join('\n');
 
-  const proc = spawn('docker', ['build', '-t', EXPLORER_IMAGE, '-f', '-', '.'], {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    cwd: '/tmp',
+  let context = '';
+  const cleanContext = () => {
+    if (!context) return;
+    try { fs.rmSync(context, { recursive: true, force: true }); } catch { /* best effort */ }
+  };
+  try {
+    context = fs.mkdtempSync(path.join(os.tmpdir(), 'bnl-pqc-explorer-build-'));
+    fs.writeFileSync(path.join(context, 'Dockerfile'), dockerfile + '\n', 'utf8');
+    fs.writeFileSync(path.join(context, 'explorer-proxy.js'), explorerProxy + '\n', 'utf8');
+  } catch {
+    cleanContext();
+    explorerBuildStatus = 'error';
+    explorerBuildErrorMessage = 'Could not prepare an isolated Explorer build context';
+    return res.status(500).json({ success: false, error: explorerBuildErrorMessage });
+  }
+  const proc = spawn('docker', ['build', '-t', EXPLORER_IMAGE, '.'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: context,
   });
-  // Feed Dockerfile via stdin
-  proc.stdin?.write(dockerfile);
-  proc.stdin?.end();
+  proc.on('error', () => {
+    cleanContext();
+    explorerBuildStatus = 'error';
+    explorerBuildErrorMessage = 'Could not start Docker for Explorer build';
+    broadcast('EXPLORER_STATUS', { status: 'error', message: explorerBuildErrorMessage });
+  });
 
   proc.stdout?.on('data', (d: Buffer) => broadcastLog(d.toString()));
   proc.stderr?.on('data', (d: Buffer) => broadcastLog(d.toString()));
 
   proc.on('close', (code) => {
+    cleanContext();
     if (code === 0) {
       explorerBuildStatus = 'built';
       explorerBuildErrorMessage = '';
