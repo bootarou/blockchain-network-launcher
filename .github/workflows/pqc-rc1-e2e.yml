@@ -49,16 +49,28 @@ jobs:
           test "$(docker inspect -f '{{.Config.Image}}' "$node_container")" = nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1
           test "$(docker inspect -f '{{.Config.Image}}' broker)" = nftdrive/bnl-catapult-server-pqc:1.0.3.9-bnl-pqc-rc.1
           echo 'RC1_RELEASE_IMAGE_SELECTION_PASS'
-      - name: Build and start Explorer through Launcher
+      - name: Build pinned Explorer through Launcher
         run: |
           set -euo pipefail
-          curl -fsS --max-time 850 -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:4000/api/explorer/build
-          for attempt in $(seq 1 170); do
-            if docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' pqc-catapult-explorer-rc1:d9c0d10 2>/dev/null | grep -Fxq d9c0d109c8db22d6a595b9bb2b0a3c6176315382; then break; fi
-            if [ "$attempt" = 170 ]; then exit 1; fi
+          docker exec symbol-manager docker buildx version
+          curl -fsS --max-time 15 -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:4000/api/explorer/build | jq -e '.success'
+          for attempt in $(seq 1 210); do
+            state=$(curl -fsS --max-time 5 http://127.0.0.1:4000/api/explorer/status || true)
+            if echo "$state" | jq -e '.status == "error"' >/dev/null; then
+              echo "$state" | jq '{status, error}'
+              exit 1
+            fi
+            if docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' pqc-catapult-explorer-rc1:d9c0d10 2>/dev/null | grep -Fxq d9c0d109c8db22d6a595b9bb2b0a3c6176315382; then
+              echo 'RC1_LAUNCHER_EXPLORER_IMAGE_PASS'
+              break
+            fi
+            if [ "$attempt" = 210 ]; then echo 'Explorer image build timed out'; exit 1; fi
             sleep 4
           done
-          curl -fsS -H 'Content-Type: application/json' --data '{"port":8090,"networkName":"PQC RC1 isolated smoke"}' http://127.0.0.1:4000/api/explorer/start | jq -e '.success'
+      - name: Start Explorer and check live chain access
+        run: |
+          set -euo pipefail
+          curl -fsS -H 'Content-Type: application/json' --data '{"port":8090,"networkName":"PQC RC1 isolated smoke"}' http://127.0.0.1:4000/api/explorer/start | jq -e '. as $r | if .success then true else error($r.error) end'
           curl -fsS --max-time 5 --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:8090/config | jq -e '.endpoints.nodeWatch == "/api/explorer-proxy"'
           curl -fsS http://127.0.0.1:8090/chain/info | jq -e '(.height | tonumber) >= 2'
           echo 'RC1_LAUNCHER_EXPLORER_LIVE_REST_PASS'
@@ -81,6 +93,7 @@ jobs:
       - name: Report sanitized service state on failure
         if: failure()
         run: |
+          docker logs symbol-manager 2>&1 | grep -E '(^#[0-9]+ |^ERROR:|^failed to solve:|^\[Explorer\])' | grep -viE 'password|secret|token' | tail -70 || true
           docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}'
           curl -fsS --max-time 3 http://127.0.0.1:4000/api/status | jq '{state, phase}' || true
       - name: Stop isolated manager
