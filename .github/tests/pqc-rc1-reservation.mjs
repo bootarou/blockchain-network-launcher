@@ -34,17 +34,34 @@ async function run() {
  });
  assert.equal(status, 200, 'could not read isolated fixture');
  assert(keys.nemesisGenerationHashSeed && keys.nemesisGenerationHashSeed.toUpperCase() === net.data.network.generationHashSeed.toUpperCase(), 'test chain hash mismatch');
- const network = new Network('pqc-rc1-ci', 168, new Date(epoch * 1000), new Hash256(keys.nemesisGenerationHashSeed));
+ stage = 'SDK funded signer selection';
+ const info = await request(rest, '/node/info');
+ if (info.status !== 200) throw Error('node info HTTP ' + info.status);
+ const identifier = info.data.networkIdentifier;
+ assert([168, 152, 120].includes(identifier), 'unexpected network identifier');
+ const network = new Network('pqc-rc1-ci', identifier, new Date(epoch * 1000), new Hash256(keys.nemesisGenerationHashSeed));
  const facade = new SymbolFacade(network);
+ const currency = property('currencyMosaicId')?.replaceAll("'", '').replace(/^0x/i, '').toUpperCase();
+ assert(/^[0-9A-F]{16}$/.test(currency), 'invalid currency ID');
  const accounts = keys.mosaics.find(m => m.name === 'currency')?.accounts ?? [];
- assert(accounts.length > 0, 'no generated currency accounts');
- const candidate = accounts.find(a => typeof a.privateKey === 'string' && /^[0-9a-f]{64}$/i.test(a.privateKey));
- assert(candidate, 'no funded fixture signer');
- const account = facade.createAccount(new PrivateKey(candidate.privateKey));
- assert(account.publicKey.toString() === candidate.publicKey.toUpperCase(), 'test signer mismatch');
+ let account;
+ const tested = [];
+ for (const candidate of accounts) {
+  if (typeof candidate.privateKey !== 'string' || !/^[0-9a-f]{64}$/i.test(candidate.privateKey)) continue;
+  const signer = facade.createAccount(new PrivateKey(candidate.privateKey));
+  assert(signer.publicKey.toString() === candidate.publicKey.toUpperCase(), 'fixture public key mismatch');
+  const response = await request(rest, '/accounts/' + signer.address);
+  tested.push(response.status);
+  const data = response.data?.account;
+  const hasCurrency = data?.mosaics?.some(m => String(m.id).toUpperCase() === currency && BigInt(m.amount) > 0n);
+  if (!hasCurrency || data.supplementalPublicKeys?.nextVrf) continue;
+  account = signer;
+  if (!data.supplementalPublicKeys?.vrf) break;
+ }
+ if (!account) throw Error('no funded signer; HTTP ' + tested.join(','));
  const readAccount = async () => {
   const r = await request(rest, '/accounts/' + account.address);
-  assert.equal(r.status, 200);
+  if (r.status !== 200) throw Error('account HTTP ' + r.status);
   return r.data.account.supplementalPublicKeys;
  };
  const root = () => new iVrfKeyTree(PrivateKey.random().bytes, depth).root;
@@ -56,7 +73,7 @@ async function run() {
   const announcement = await request(rest, '/transactions', {
    method: 'PUT', headers: { 'content-type': 'application/json' }, body: TransactionFactory.toJson(tx),
   });
-  assert.equal(announcement.status, 202);
+  if (announcement.status !== 202) throw Error('announcement HTTP ' + announcement.status);
   const hash = facade.hashTransaction(tx).toString();
   for (let attempt = 0; attempt < 110; attempt++) {
    const response = await request(rest, '/transactionStatus/' + hash);
@@ -66,8 +83,8 @@ async function run() {
    }
    if (response.data?.group === 'confirmed') {
     const stored = await request(rest, '/transactions/confirmed/' + hash);
-    assert.equal(stored.status, 200);
-    assert.equal(stored.data.transaction.type, expectedType ?? tx.type.value);
+    if (stored.status !== 200) throw Error('confirmed transaction HTTP ' + stored.status);
+    assert(stored.data.transaction.type === (expectedType ?? tx.type.value), 'confirmation type mismatch');
     return hash;
    }
    await delay(1200);
@@ -121,6 +138,6 @@ async function run() {
 }
 try { await run(); } catch (error) {
  // Do not log fixture keys or response payloads, even on assertion failures.
- console.error('RC1_E2E_FAIL_STAGE:', stage, error.name, /^Failure_[A-Za-z0-9_]+$/.test(error.message) ? error.message : '');
+ console.error('RC1_E2E_FAIL_STAGE:', stage, error.name, /^(Failure_[A-Za-z0-9_]+|[a-z][a-z ;,-]*HTTP [0-9,]+|unexpected network identifier|invalid currency ID|fixture public key mismatch|test chain hash mismatch|fresh registration missing|local transaction verification failed|confirmation timeout|confirmation type mismatch|reserved root not persisted)$/.test(error.message) ? error.message : '');
  process.exitCode = 1;
 }
