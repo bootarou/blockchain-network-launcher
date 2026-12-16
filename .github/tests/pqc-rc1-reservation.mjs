@@ -121,17 +121,42 @@ async function run() {
  assert(updated?.nextVrf?.publicKey?.toUpperCase() === hex, 'reserved root not persisted');
  assert(BigInt(updated.nextVrfActivationHeight) > BigInt(active.vrfActivationHeight), 'activation height not advanced');
  console.log('RC1_SDK_IVRF_RESERVATION_CONFIRMED', hash, updated.nextVrfActivationHeight);
+ stage = 'Explorer REST transaction proxy';
+ const viaExplorer = await request(explorer, '/transactions/confirmed/' + hash);
+ assert.equal(viaExplorer.status, 200);
+ assert.equal(viaExplorer.data.transaction.type, 17219);
+ const watch = await request(explorer, '/api/explorer-proxy/api/symbol/nodes/api');
+ console.log('RC1_EXPLORER_NODEWATCH', watch.status, Array.isArray(watch.data) ? watch.data.length : null);
  stage = 'Chromium transaction detail';
- const url = explorer + '/transactions/' + hash;
  const browser = await chromium.launch({ headless: true });
  try {
   const page = await browser.newPage({ locale: 'en-US' });
+  const traffic = [];
+  const faults = [];
+  const clean = text => String(text).replace(/https?:\/\/[^\s)]+/g, '[url]').replace(/[^\x20-\x7e]/g, ' ').slice(0, 200);
+  page.on('pageerror', error => faults.push(clean(error.message)));
+  page.on('console', message => { if (message.type() === 'error' && faults.length < 18) faults.push(clean(message.text())); });
+  page.on('response', response => {
+   const url = new URL(response.url());
+   if (url.origin === explorer && (url.pathname.startsWith('/api/') || !/\.(js|css|woff2?|png|svg)$/.test(url.pathname))) {
+    traffic.push(response.status() + ' ' + url.pathname.replace(/[A-F0-9]{64}/ig, ':hash'));
+   }
+  });
   await page.route('**/*', route => new URL(route.request().url()).origin === explorer ? route.continue() : route.abort());
-  const pageResponse = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  assert(pageResponse?.ok(), 'Explorer HTML request failed');
-  await page.getByText(/iVRF Key Reservation/i).first().waitFor({ timeout: 60_000 });
-  await page.getByText(hex, { exact: false }).first().waitFor({ timeout: 45_000 });
-  console.log('RC1_CHROMIUM_IVRF_RESERVATION_RENDER_PASS', hash);
+  try {
+   const pageResponse = await page.goto(explorer + '/explorer-smd/transactions/' + hash, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+   assert(pageResponse?.ok(), 'Explorer HTML request failed');
+   await page.getByText(/iVRF Key Reservation/i).first().waitFor({ timeout: 40_000 });
+   await page.getByText(new RegExp(hex, 'i'), { exact: false }).first().waitFor({ timeout: 25_000 });
+   console.log('RC1_CHROMIUM_IVRF_RESERVATION_RENDER_PASS', hash);
+  } catch (error) {
+   const body = await page.locator('body').innerText({ timeout: 5_000 }).catch(() => '');
+   console.log('RC1_CHROMIUM_DIAGNOSTICS', JSON.stringify({
+    traffic: traffic.slice(-28), faults: faults.slice(-15),
+    page: clean(body), title: clean(await page.title().catch(() => '')),
+   }));
+   throw error;
+  }
  } finally {
   await browser.close();
  }
