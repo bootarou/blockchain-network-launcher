@@ -1706,6 +1706,7 @@ app.post('/api/explorer/build', async (_req, res) => {
 
   // Generate a Dockerfile from the tested Explorer revision, not a moving branch.
   const dockerfile = [
+    '# syntax=docker/dockerfile:1.7',
     // --- Stage 1: fetch the immutable Explorer source revision ---
     'FROM node:lts-alpine AS src',
     'RUN apk add --no-cache git',
